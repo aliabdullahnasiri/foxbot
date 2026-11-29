@@ -68,3 +68,5 @@ Foreground stop monitoring recovers from transient terminal IPC read failures, w
 The MT5 adapter splits target validation, monitor reads and recovery, and stop updates into focused methods for the full Ruff check.
 
 The MT5 execution fixture uses typed settings in a temporary directory to isolate it from the project dotenv file.
+
+Git ignores Prowl's local index refresh lock.
