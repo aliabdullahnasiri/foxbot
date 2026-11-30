@@ -70,3 +70,15 @@ The MT5 adapter splits target validation, monitor reads and recovery, and stop u
 The MT5 execution fixture uses typed settings in a temporary directory to isolate it from the project dotenv file.
 
 Git ignores Prowl's local index refresh lock.
+
+The M1 XAUUSD strategy dry run is available via `bot strategy run`. Verify
+market data and bridge latency on the demo terminal under T06. T07 and T08
+remain prerequisites for strategy order submission.
+
+The strategy monitor now evaluates breakout-1, channel-20, and sma-cross-5-20 together. Compare their forward results on the configured broker before drawing conclusions about hit rates.
+
+The strategy monitor now runs 33 rules. The README lists their triggers and historical comparison. Forward validation on new broker data remains open.
+
+The strategy CLI now displays a Rich live view and static snapshots.
+
+Strategy signals can submit with `strategy run --submit` on the configured demo account. Mocked submission and reconciliation are covered. Broker-side demo fill verification is pending.
