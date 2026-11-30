@@ -4,6 +4,7 @@ import logging
 import click
 
 from .mt5 import mt5
+from .strategy import strategy as strategy_group
 
 
 @click.group(invoke_without_command=True)
@@ -39,3 +40,4 @@ def telegram_monitor() -> None:
 
 
 main.add_command(mt5)
+main.add_command(strategy_group)
