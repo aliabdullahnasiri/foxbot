@@ -23,6 +23,10 @@ class MT5ServiceError(RuntimeError):
     """MT5 connection, validation, or API failure."""
 
 
+class MT5UncertainOrderError(MT5ServiceError):
+    """The broker may have received the request."""
+
+
 class MT5IPCError(MT5ServiceError):
     """The terminal IPC connection failed during a broker read."""
 
@@ -158,6 +162,24 @@ class MT5Service:
                 raise MT5ServiceError(f"Symbol {quoted_symbol} is still not visible")
         return info
 
+    def minute_bars(
+        self, symbol: str, count: int = 3
+    ) -> tuple[tuple[int, float, float, float], ...]:
+        """Read recent M1 timestamps, highs, lows and closes through the bridge."""
+        self.symbol_info(symbol)
+        expression = (
+            f"mt5.copy_rates_from_pos({str.__repr__(symbol)}, "
+            f"mt5.TIMEFRAME_M1, 0, {int(count)})"
+        )
+        bars = self._eval(
+            "(lambda rows: tuple((int(row['time']), float(row['high']), "
+            "float(row['low']), float(row['close'])) for row in rows) "
+            f"if rows is not None else None)({expression})",
+        )
+        if bars is None:
+            raise self._read_error("copy_rates_from_pos")
+        return bars
+
     def tick(self, symbol: str) -> dict[str, Any]:
         self.symbol_info(symbol)
         tick = self._record(
@@ -197,7 +219,7 @@ class MT5Service:
         *,
         submit: bool = False,
     ) -> dict[str, Any]:
-        self._validate_settings(settings)
+        self.validate_settings(settings)
         if submit and not settings.ENABLE_TRADING:
             raise MT5ServiceError("Order submission requires ENABLE_TRADING=true")
         symbol = settings.MT5_SYMBOL
@@ -206,7 +228,7 @@ class MT5Service:
             raise MT5ServiceError(f"No unique open position {ticket} on {symbol}")
         position = rows[0]
         closing_buy = self.position_side(position["type"]) == "buy"
-        tick = self._quote(self, settings)
+        tick = self.fresh_quote(settings)
         if Decimal(str(tick["ask"])) - Decimal(str(tick["bid"])) > settings.MAX_SPREAD:
             raise MT5ServiceError("Spread exceeds MAX_SPREAD")
         request = {
@@ -224,7 +246,38 @@ class MT5Service:
             "type_filling": self.get_filling_mode(symbol),
             "comment": "FoxBot close",
         }
-        return self._checked_request(request, submit=submit)
+        return self.checked_request(request, submit=submit)
+
+    def terminal_info(self) -> dict[str, Any]:
+        return self._record("mt5.terminal_info()", "terminal_info")
+
+    def pending_orders(self, symbol: str) -> list[dict[str, Any]]:
+        return self._records(f"mt5.orders_get(symbol={symbol!r})", "orders_get")
+
+    def calc_profit(
+        self,
+        side: int,
+        symbol: str,
+        volume: Decimal,
+        entry: Decimal,
+        exit_price: Decimal,
+    ) -> Decimal:
+        result = self._eval(
+            f"mt5.order_calc_profit({int(side)}, {symbol!r}, {float(volume)!r}, "
+            f"{float(entry)!r}, {float(exit_price)!r})",
+        )
+        if result is None or not isfinite(result) or result >= 0:
+            raise MT5ServiceError("Cannot verify loss at the stop")
+        return -Decimal(str(result))
+
+    def calc_margin(
+        self, side: int, symbol: str, volume: Decimal, price: Decimal
+    ) -> Decimal:
+        result = self._eval(
+            f"mt5.order_calc_margin({int(side)}, {symbol!r}, "
+            f"{float(volume)!r}, {float(price)!r})",
+        )
+        return self._decimal(result, "required margin", allow_zero=True)
 
     def deals_between(self, start: int, end: int) -> list[dict[str, Any]]:
         return self._records(
@@ -341,15 +394,14 @@ class MT5Service:
         )
 
     @staticmethod
-    def _validate_settings(settings: Settings) -> None:
+    def validate_settings(settings: Settings) -> None:
         if not re.fullmatch(r"XAUUSD[A-Za-z0-9._-]*", settings.MT5_SYMBOL):
             raise ValueError("MT5_SYMBOL must be XAUUSD or XAUUSD with a broker suffix")
         if settings.MT5_MAGIC <= 0:
             raise ValueError("MT5_MAGIC must be positive")
 
-    @staticmethod
-    def _quote(mt5: MT5Service, settings: Settings) -> dict[str, Any]:
-        tick = mt5.tick(settings.MT5_SYMBOL)
+    def fresh_quote(self, settings: Settings) -> dict[str, Any]:
+        tick = self.tick(settings.MT5_SYMBOL)
         stamp = tick.get("time_msc")
         if type(stamp) is not int or stamp <= 0:
             raise MT5ServiceError(
@@ -397,7 +449,7 @@ class MT5Service:
         ):
             status = "rejected"
         if status == "pending":
-            raise MT5ServiceError(
+            raise MT5UncertainOrderError(
                 f"Order has an uncertain result ({retcode}). Do not resend",
             )
         if status == "rejected":
@@ -418,11 +470,11 @@ class MT5Service:
         submit: bool = False,
     ) -> dict[str, Any]:
         """Check a manual order and optionally submit it once."""
-        MT5Service._validate_settings(settings)
+        MT5Service.validate_settings(settings)
         if submit and not settings.ENABLE_TRADING:
             raise MT5ServiceError("Order submission requires ENABLE_TRADING=true")
 
-        tick = MT5Service._quote(mt5, settings)
+        tick = mt5.fresh_quote(settings)
         bid, ask = Decimal(str(tick["bid"])), Decimal(str(tick["ask"]))
         price = ask if order.side == "buy" else bid
         if ask - bid > settings.MAX_SPREAD:
@@ -466,7 +518,7 @@ class MT5Service:
             "comment": "FoxBot",
         }
 
-        result = mt5._checked_request(request, submit=submit)
+        result = mt5.checked_request(request, submit=submit)
         if managed_account is not None:
             result["managed_account"] = managed_account
         return result
@@ -589,7 +641,7 @@ class MT5Service:
                         f"{result['deal']}. Inspect MT5"
                     )
                 snapshot = (
-                    (rows[0], self._quote(self, settings), self.symbol_info(symbol))
+                    (rows[0], self.fresh_quote(settings), self.symbol_info(symbol))
                     if rows
                     else None
                 )
@@ -640,7 +692,7 @@ class MT5Service:
                     f"Trigger {pending[index][1]} at quote {price}",
                 )
             if stop == 0 or (target > stop if buy else target < stop):
-                self._checked_request(
+                self.checked_request(
                     {
                         "action": self.mt5.TRADE_ACTION_SLTP,
                         "symbol": settings.MT5_SYMBOL,
@@ -657,15 +709,32 @@ class MT5Service:
             del pending[: index + 1]
         return stop
 
-    def _checked_request(
-        self, request: dict[str, Any], *, submit: bool
+    def checked_request(
+        self,
+        request: dict[str, Any],
+        *,
+        submit: bool,
+        before_send: Callable[[], None] | None = None,
+        demo_identity: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         def call(method: str) -> dict[str, Any]:
+            expression = f"mt5.{method}({request!r})"
+            if method == "order_send" and demo_identity is not None:
+                login, server = demo_identity
+                expression = (
+                    f"(lambda a: {expression} if a is not None "
+                    f"and a.trade_mode == {int(self.mt5.ACCOUNT_TRADE_MODE_DEMO)} "
+                    f"and a.login == {int(login)} and a.server == {server!r} "
+                    "and a.trade_allowed and a.trade_expert else False)"
+                    "(mt5.account_info())"
+                )
             result = self._eval(
                 "(lambda row: {k: v for k, v in row._asdict().items() "
                 "if k != 'request'} "
-                f"if row is not None else None)(mt5.{method}({request!r}))",
+                f"if row is not None and row is not False else row)({expression})",
             )
+            if result is False:
+                return {"guard_blocked": True}
             if result is None:
                 raise MT5ServiceError(f"{method} failed: {self.last_error()}")
             return result
@@ -676,10 +745,15 @@ class MT5Service:
         if not submit:
             return {"status": "dry_run", **request}
 
+        if before_send is not None:
+            self._decimal(
+                check.get("margin_free"), "checked free margin", allow_zero=True
+            )
+            before_send()
         try:
             result = call("order_send")
         except MT5ServiceError as exc:
-            raise MT5ServiceError(
+            raise MT5UncertainOrderError(
                 "Order has an uncertain outcome. Do not resend",
             ) from exc
         if (
