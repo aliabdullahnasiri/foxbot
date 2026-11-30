@@ -17,3 +17,12 @@ Do not start a larger feature while the current milestone is incomplete.
 The packaged CLI provides `mt5 order buy|sell|list|close`, including checked full-position closes by ticket. Manual buy and sell orders support repeated TP levels and foreground stop adjustments. Live terminal verification remains pending.
 
 Manual stop management now trails one level behind each intermediate TP, starting at the actual fill price when TP1 is reached.
+
+- [x] XAUUSD M1 strategy prototype: foreground dry run with breakout and quote checks.
+- [ ] Verify the guarded strategy submission path with a user-initiated demo order.
+- [x] Monitor all three M1 rules together with either the `boot` or `bot` command.
+- [x] Add 30 closed-bar rules and compare all 33 on the same historical broker sample.
+
+- [x] Display strategy signals, quote checks and inactive rules in a Rich live monitor.
+
+- [x] Add opt-in risk-sized demo execution to the strategy monitor with durable duplicate checks.
