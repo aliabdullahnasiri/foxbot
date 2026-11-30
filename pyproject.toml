@@ -25,6 +25,7 @@ dependencies = [
 
 [project.scripts]
 bot = "bot.core.cli:main"
+boot = "bot.core.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14.0"]
