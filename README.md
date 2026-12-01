@@ -112,12 +112,16 @@ independent spread, deviation, and stop/target checks. The default is dry run.
 
 ### Execute strategy signals on demo
 
-Run `uv run boot strategy run --submit` to submit eligible market orders. Set
+Run `uv run bot strategy run --submit` to submit eligible market orders. Set
 `ENABLE_TRADING=true` and configure `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER`,
 and `MT5_SYMBOL` for your demo account. Set `MT5_SLIPPAGE_ALLOWANCE` to the
 per-fill price allowance and `MT5_ROUND_TRIP_COST_PER_LOT` to the estimated
 fees per lot in account currency. The engine sizes from equity and MT5’s loss
 estimate, including those costs, up to `RISK_PERCENT` (maximum 0.5%).
+
+Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
+lots per order. FoxBot skips a signal if the requested size violates the
+broker's lot limits or step, or exceeds the risk or margin limit.
 
 Opposing signals skip the candle. For same-direction signals, rules are considered
 in registry order. At most one order can be sent per candle and the symbol must
