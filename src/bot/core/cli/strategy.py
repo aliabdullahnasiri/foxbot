@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from contextlib import nullcontext
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import perf_counter, sleep, time
 from typing import TYPE_CHECKING
@@ -146,6 +146,24 @@ def signal_table(
     return summary, table
 
 
+def parse_volume(volume: str | None, *, submit: bool) -> Decimal | None:
+    if volume is None:
+        return None
+    if not submit:
+        raise click.UsageError("--volume requires --submit")
+    try:
+        lots = Decimal(volume)
+    except InvalidOperation as exc:
+        raise click.BadParameter(
+            "Enter a decimal lot size", param_hint="--volume"
+        ) from exc
+    if not lots.is_finite() or lots <= 0:
+        raise click.BadParameter(
+            "Lot size must be finite and positive", param_hint="--volume"
+        )
+    return lots
+
+
 @click.group()
 def strategy() -> None:
     """Evaluate market-data strategies."""
@@ -158,8 +176,14 @@ def strategy() -> None:
     is_flag=True,
     help="Execute eligible signals on the configured demo account.",
 )
-def run(once: bool, submit: bool) -> None:
+@click.option(
+    "--volume",
+    metavar="LOTS",
+    help="Exact order size for --submit (default: automatic risk sizing).",
+)
+def run(once: bool, submit: bool, volume: str | None) -> None:
     """Monitor XAUUSD M1 strategies in dry-run mode by default."""
+    lots = parse_volume(volume, submit=submit)
     with connection() as (service, settings):
         symbol = settings.MT5_SYMBOL
         if not re.fullmatch(r"XAUUSD[A-Za-z0-9._-]*", symbol):
@@ -167,7 +191,10 @@ def run(once: bool, submit: bool) -> None:
 
         executor = (
             StrategyExecution(
-                service, settings, Path.home() / ".foxbot" / "strategy.sqlite3"
+                service,
+                settings,
+                Path.home() / ".foxbot" / "strategy.sqlite3",
+                volume=lots,
             )
             if submit
             else None

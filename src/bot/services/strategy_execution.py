@@ -64,9 +64,17 @@ def demo_account(service: MT5Service, settings: Settings) -> dict[str, Any]:
 
 
 class StrategyExecution:
-    def __init__(self, service: MT5Service, settings: Settings, journal: Path) -> None:
+    def __init__(
+        self,
+        service: MT5Service,
+        settings: Settings,
+        journal: Path,
+        *,
+        volume: Decimal | None = None,
+    ) -> None:
         self.service = service
         self.settings = settings
+        self.volume = volume
         service.validate_settings(settings)
         demo_account(service, settings)
         if (
@@ -165,6 +173,34 @@ class StrategyExecution:
         ):
             raise MT5ServiceError("Position or pending order already exists on symbol")
 
+    def order_volume(
+        self,
+        info: dict[str, Any],
+        side: int,
+        budget: Decimal,
+        prices: tuple[Decimal, Decimal],
+    ) -> Decimal:
+        minimum = amount(info.get("volume_min"), "minimum lot")
+        maximum = amount(info.get("volume_max"), "maximum lot")
+        step = amount(info.get("volume_step"), "lot step")
+        if self.volume is not None:
+            if not self.volume.is_finite() or not minimum <= self.volume <= maximum:
+                raise MT5ServiceError(
+                    f"Volume must be between {minimum} and {maximum} lots"
+                )
+            if self.volume % step:
+                raise MT5ServiceError(f"Volume must be a multiple of {step} lots")
+            return self.volume
+
+        per_lot = (
+            self.service.calc_profit(side, self.symbol, minimum, *prices) / minimum
+            + self.fee
+        )
+        volume = (min(maximum, budget / per_lot) // step) * step
+        if volume < minimum:
+            raise MT5ServiceError("Minimum lot exceeds risk budget")
+        return volume
+
     def request(
         self, bar: int, signal: Breakout, account: dict[str, Any]
     ) -> tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]]:
@@ -177,9 +213,11 @@ class StrategyExecution:
         )
         if info.get("trade_mode") not in (
             service.mt5.SYMBOL_TRADE_MODE_FULL,
-            service.mt5.SYMBOL_TRADE_MODE_LONGONLY
-            if signal.side == "buy"
-            else service.mt5.SYMBOL_TRADE_MODE_SHORTONLY,
+            (
+                service.mt5.SYMBOL_TRADE_MODE_LONGONLY
+                if signal.side == "buy"
+                else service.mt5.SYMBOL_TRADE_MODE_SHORTONLY
+            ),
         ):
             raise MT5ServiceError("Symbol trading permissions exclude this direction")
         bid, ask, price = self.market(bar, signal)
@@ -208,18 +246,8 @@ class StrategyExecution:
         worst_entry, worst_stop = price + adverse, signal.stop - adverse
         if min(worst_entry, worst_stop) <= 0:
             raise MT5ServiceError("Invalid slippage-adjusted price")
-        minimum = amount(info.get("volume_min"), "minimum lot")
-        maximum = amount(info.get("volume_max"), "maximum lot")
-        step = amount(info.get("volume_step"), "lot step")
         budget = amount(account.get("equity"), "equity") * settings.RISK_PERCENT / 100
-        per_lot = (
-            service.calc_profit(side, self.symbol, minimum, worst_entry, worst_stop)
-            / minimum
-            + self.fee
-        )
-        volume = (min(maximum, budget / per_lot) // step) * step
-        if volume < minimum:
-            raise MT5ServiceError("Minimum lot exceeds risk budget")
+        volume = self.order_volume(info, side, budget, (worst_entry, worst_stop))
         loss = (
             service.calc_profit(side, self.symbol, volume, worst_entry, worst_stop)
             + volume * self.fee
