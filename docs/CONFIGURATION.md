@@ -32,6 +32,8 @@ LOG_LEVEL=INFO
 
 For an explicit MT5 login, set `MT5_LOGIN` to the positive numeric ID of the selected account and provide `MT5_PASSWORD` and `MT5_SERVER` together.
 
+Set `MT5_QUOTE_UTC_OFFSET_MINUTES` to the broker timestamp's offset from UTC in minutes. After applying that offset, FoxBot accepts quotes up to three seconds ahead of the local clock and rejects quotes older than `MAX_QUOTE_AGE_SECONDS`.
+
 These price limits are **example configuration values**, not proven broker-safe settings; verify them against the current symbol and volatility. Convert numeric values using `Decimal` when performing risk calculations.
 
 ## Setup
