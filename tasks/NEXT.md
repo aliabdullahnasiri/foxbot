@@ -82,3 +82,9 @@ The strategy monitor now runs 33 rules. The README lists their triggers and hist
 The strategy CLI now displays a Rich live view and static snapshots.
 
 Strategy signals can submit with `strategy run --submit` on the configured demo account. Mocked submission and reconciliation are covered. Broker-side demo fill verification is pending.
+
+MT5 order quote validation allows up to three seconds of clock skew after applying the configured UTC offset. Mocked manual order checks cover the reported skew, the tolerance boundary, and stale quotes.
+
+Strategy submission accepts `--volume LOTS` for an exact size subject to broker volume, risk, and margin checks. Omitting it uses automatic risk sizing.
+
+Pyright checks source and tests with warnings enabled. MT5 broker-value conversion, SMA arithmetic, and strategy test fixtures now pass those checks along with Ruff and Black.
