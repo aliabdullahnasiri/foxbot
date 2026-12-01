@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from types import TracebackType
 
+MAX_QUOTE_CLOCK_SKEW_SECONDS = 3
+
 
 class MT5ServiceError(RuntimeError):
     """MT5 connection, validation, or API failure."""
@@ -298,7 +300,7 @@ class MT5Service:
 
     @staticmethod
     def _decimal(
-        value: float | Decimal,
+        value: object,
         name: str,
         *,
         allow_zero: bool = False,
@@ -409,10 +411,10 @@ class MT5Service:
             )
         quote_utc = stamp / 1000 - settings.mt5_quote_utc_offset_seconds
         age = time() - quote_utc
-        if age < 0:
+        if age < -MAX_QUOTE_CLOCK_SKEW_SECONDS:
             raise MT5ServiceError(
                 f"MT5 quote for {settings.MT5_SYMBOL} is {-age:.2f}s ahead "
-                "of the local clock. "
+                f"of the local clock (limit {MAX_QUOTE_CLOCK_SKEW_SECONDS}s). "
                 "Check clock synchronization and MT5_QUOTE_UTC_OFFSET_MINUTES",
             )
         if age > settings.MAX_QUOTE_AGE_SECONDS:
