@@ -46,7 +46,9 @@ def sma_cross(bars: list[Bar]) -> Breakout | None:
 
     # Compare sums on a common scale to avoid division and rounding.
     def difference(window: list[Decimal]) -> Decimal:
-        return sum(window[-FAST:]) * SLOW - sum(window[-SLOW:]) * FAST
+        fast = sum(window[-FAST:], Decimal(0))
+        slow = sum(window[-SLOW:], Decimal(0))
+        return fast * SLOW - slow * FAST
 
     previous, current = difference(closes[:-1]), difference(closes)
     _, high, low, close = bars[-1]
