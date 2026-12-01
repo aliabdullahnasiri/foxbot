@@ -3,6 +3,7 @@ from decimal import Decimal
 from io import StringIO
 from time import time
 from types import SimpleNamespace
+from typing import Literal
 from unittest.mock import Mock
 
 import pytest
@@ -330,6 +331,31 @@ def test_broker_check_failure_blocks_send(execution):
     bridge.remote.order_check.return_value = record(retcode=1, comment="invalid stops")
     with MT5Service() as service, pytest.raises(MT5ServiceError, match="invalid stops"):
         MT5Service.execute_market_order(service, settings, order, submit=True)
+
+
+@pytest.mark.parametrize(
+    ("age_ms", "error"),
+    [(-2270, None), (-3000, None), (-3001, "ahead"), (10001, "stale")],
+)
+def test_manual_order_quote_freshness(execution, service, monkeypatch, age_ms, error):
+    bridge, settings, order = execution
+    now = 1_800_000_000
+    settings.MAX_QUOTE_AGE_SECONDS = 10
+    settings.MT5_QUOTE_UTC_OFFSET_MINUTES = 120
+    monkeypatch.setattr(mt5, "time", lambda: now)
+    tick = bridge.remote.symbol_info_tick
+    tick.return_value = tick.return_value._replace(
+        time_msc=(now + 7200) * 1000 - age_ms,
+    )
+
+    if error is None:
+        result = MT5Service.execute_market_order(service, settings, order)
+        assert result["status"] == "dry_run"
+        bridge.remote.order_check.assert_called_once()
+    else:
+        with pytest.raises(MT5ServiceError, match=error):
+            MT5Service.execute_market_order(service, settings, order)
+        bridge.remote.order_check.assert_not_called()
 
 
 def test_uncertain_send_reports_failure_without_retry(execution):
@@ -667,7 +693,7 @@ def test_strategy_live_view_refreshes_then_restores_terminal(
     bridge.remote.order_send.assert_not_called()
 
 
-def strategy_signal(side="buy"):
+def strategy_signal(side: Literal["buy", "sell"] = "buy") -> Decision:
     stop, target = (2498, 2504) if side == "buy" else (2504, 2498)
     return Decision(
         "test-rule",
@@ -688,8 +714,10 @@ def test_strategy_sends_one_checked_risk_sized_order_across_restarts(
     signals = [strategy_signal(side)] * 2
     assert "filled" in engine.execute(bar, signals)
     request = bridge.remote.order_send.call_args.args[0]
-    assert request["sl"] == signals[0].signal.stop
-    assert request["tp"] == signals[0].signal.target
+    signal = signals[0].signal
+    assert signal is not None
+    assert request["sl"] == signal.stop
+    assert request["tp"] == signal.target
     assert request["volume"] == (0.17 if side == "buy" else 0.10)
     assert request["comment"] == f"fb-m1-{bar}"
     assert bridge.remote.order_check.call_args.args[0] == request
@@ -790,7 +818,8 @@ def test_strategy_pending_reconciles_only_with_matching_deal(
     bridge.remote.order_send.assert_called_once()
 
 
-def test_strategy_submit_cli_executes_signal(execution, tmp_path, monkeypatch):
+@pytest.mark.parametrize("volume", [None, "0.03"])
+def test_strategy_submit_cli_executes_signal(execution, tmp_path, monkeypatch, volume):
     bridge, settings, _ = execution
     bridge.allow_send = True
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -803,8 +832,49 @@ def test_strategy_submit_cli_executes_signal(execution, tmp_path, monkeypatch):
             {"time": bar, "high": 2501, "low": 2499, "close": 2500},
         )
     )
-    result = CliRunner().invoke(main, ["strategy", "run", "--once", "--submit"])
+    args = ["strategy", "run", "--once", "--submit"]
+    if volume is not None:
+        args.extend(["--volume", volume])
+    result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     assert "Demo execution" in result.output
     assert "filled" in result.output
     bridge.remote.order_send.assert_called_once()
+    if volume is not None:
+        assert bridge.remote.order_send.call_args.args[0]["volume"] == float(volume)
+
+
+@pytest.mark.parametrize(
+    ("volume", "reason"),
+    [
+        ("0.001", "must be between"),
+        ("0.015", "must be a multiple"),
+        ("11", "must be between"),
+        ("1", "Risk or margin limit exceeded"),
+    ],
+)
+def test_strategy_rejects_requested_volume(
+    execution, service, tmp_path, volume, reason
+):
+    bridge, settings, _ = execution
+    engine = StrategyExecution(
+        service, settings, tmp_path / "journal", volume=Decimal(volume)
+    )
+    assert reason in engine.execute(int(time()) - 61, [strategy_signal()])
+    bridge.remote.order_check.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("args", "reason"),
+    [
+        (["--volume", "0.10"], "--volume requires --submit"),
+        (["--submit", "--volume", "abc"], "Enter a decimal lot size"),
+        (["--submit", "--volume", "NaN"], "finite and positive"),
+        (["--submit", "--volume", "0"], "finite and positive"),
+    ],
+)
+def test_strategy_cli_rejects_invalid_volume(bridge, args, reason):
+    result = CliRunner().invoke(main, ["strategy", "run", *args])
+    assert result.exit_code == 2, result.output
+    assert reason in result.output
+    bridge.factory.assert_not_called()
