@@ -26,6 +26,7 @@ MAX_SPREAD=0.5
 MAX_SIGNAL_AGE_SECONDS=120
 MAX_QUOTE_AGE_SECONDS=10
 ENABLE_TRADING=false
+STRATEGY_IGNORE_ABSTAINS=false
 
 LOG_LEVEL=INFO
 ```
@@ -33,6 +34,10 @@ LOG_LEVEL=INFO
 For an explicit MT5 login, set `MT5_LOGIN` to the positive numeric ID of the selected account and provide `MT5_PASSWORD` and `MT5_SERVER` together.
 
 Set `MT5_QUOTE_UTC_OFFSET_MINUTES` to the broker timestamp's offset from UTC in minutes. After applying that offset, FoxBot accepts quotes up to three seconds ahead of the local clock and rejects quotes older than `MAX_QUOTE_AGE_SECONDS`.
+
+Set `STRATEGY_IGNORE_ABSTAINS=true` to qualify strategy entries only when BUY or SELL has more than 90% of the active votes. The strategy monitor and demo submission both use this threshold. See the strategy monitor options in the [README](../README.md).
+
+The [example environment file](../.env.example) lists all 83 strategy switches and enables 50. Set a switch such as `STRATEGY_BREAKOUT_1_ENABLED=false` to exclude that strategy from voting. An omitted switch defaults to `true`.
 
 These price limits are **example configuration values**, not proven broker-safe settings; verify them against the current symbol and volatility. Convert numeric values using `Decimal` when performing risk calculations.
 
