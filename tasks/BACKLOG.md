@@ -26,3 +26,15 @@ Manual stop management now trails one level behind each intermediate TP, startin
 - [x] Display strategy signals, quote checks and inactive rules in a Rich live monitor.
 
 - [x] Add opt-in risk-sized demo execution to the strategy monitor with durable duplicate checks.
+
+- [x] Add 50 directional strategy variants and require a strict majority of all 83 rules for demo entry.
+
+- [x] Support selectable intraday MT5 timeframes for strategy monitoring and demo entry.
+
+- [x] Close previous strategy positions and recheck one replacement entry per new eligible majority candle.
+
+- [x] Scan all supported intraday timeframes before deciding on one majority-aligned trade.
+
+- [x] Add an opt-in strategy vote threshold of more than 90% of BUY and SELL votes.
+
+- [x] Expose an environment switch for each strategy and exclude disabled rules from voting.
