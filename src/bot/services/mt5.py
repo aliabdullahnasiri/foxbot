@@ -13,6 +13,7 @@ from mt5linux import MetaTrader5
 
 from bot.core.settings import Settings, get_settings
 from bot.schemas.mt5.data.market_order import MarketOrder
+from bot.services.timeframe import Timeframe
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -167,11 +168,16 @@ class MT5Service:
     def minute_bars(
         self, symbol: str, count: int = 3
     ) -> tuple[tuple[int, float, float, float], ...]:
-        """Read recent M1 timestamps, highs, lows and closes through the bridge."""
+        return self.candle_bars(symbol, count, Timeframe.M1)
+
+    def candle_bars(
+        self, symbol: str, count: int, timeframe: Timeframe
+    ) -> tuple[tuple[int, float, float, float], ...]:
+        """Read timestamps, highs, lows and closes for the selected candles."""
         self.symbol_info(symbol)
         expression = (
             f"mt5.copy_rates_from_pos({str.__repr__(symbol)}, "
-            f"mt5.TIMEFRAME_M1, 0, {int(count)})"
+            f"mt5.TIMEFRAME_{timeframe.name}, 0, {int(count)})"
         )
         bars = self._eval(
             "(lambda rows: tuple((int(row['time']), float(row['high']), "
@@ -220,6 +226,9 @@ class MT5Service:
         settings: Settings,
         *,
         submit: bool = False,
+        comment: str = "FoxBot close",
+        before_send: Callable[[], None] | None = None,
+        demo_identity: tuple[int, str] | None = None,
     ) -> dict[str, Any]:
         self.validate_settings(settings)
         if submit and not settings.ENABLE_TRADING:
@@ -246,9 +255,11 @@ class MT5Service:
             "deviation": self.deviation,
             "type_time": self.mt5.ORDER_TIME_GTC,
             "type_filling": self.get_filling_mode(symbol),
-            "comment": "FoxBot close",
+            "comment": comment,
         }
-        return self.checked_request(request, submit=submit)
+        return self.checked_request(
+            request, submit=submit, before_send=before_send, demo_identity=demo_identity
+        )
 
     def terminal_info(self) -> dict[str, Any]:
         return self._record("mt5.terminal_info()", "terminal_info")
@@ -280,6 +291,11 @@ class MT5Service:
             f"{float(volume)!r}, {float(price)!r})",
         )
         return self._decimal(result, "required margin", allow_zero=True)
+
+    def position_deals(self, identifier: int) -> list[dict[str, Any]]:
+        return self._records(
+            f"mt5.history_deals_get(position={int(identifier)})", "history_deals_get"
+        )
 
     def deals_between(self, start: int, end: int) -> list[dict[str, Any]]:
         return self._records(
