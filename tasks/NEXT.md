@@ -88,3 +88,21 @@ MT5 order quote validation allows up to three seconds of clock skew after applyi
 Strategy submission accepts `--volume LOTS` for an exact size subject to broker volume, risk, and margin checks. Omitting it uses automatic risk sizing.
 
 Pyright checks source and tests with warnings enabled. MT5 broker-value conversion, SMA arithmetic, and strategy test fixtures now pass those checks along with Ruff and Black.
+
+Strategy submission checks fixed lot sizes against the connected broker at startup.
+
+The strategy monitor now evaluates 83 rules and requires 42 same-side votes for demo submission. Forward validation of the added rules and majority policy remains open.
+
+The strategy CLI supports intraday MT5 timeframes with M1 as the default. The order journal preserves existing M1 attempts and checks unresolved orders across timeframes.
+
+New eligible majority candles replace journal-verified strategy positions on the configured demo symbol. Broker-side replacement verification remains pending.
+
+Default strategy monitoring now scans all 18 intraday timeframes. A live dry run returned all 18 ballots. All-timeframe demo execution uses a 10-of-18 majority and has mocked coverage.
+
+`STRATEGY_IGNORE_ABSTAINS=true` makes demo strategy entries require more than 90% of active votes at each voting stage. The monitor shows the active BUY and SELL percentages.
+
+The timeframe scanner and demo entry rechecks pass Ruff with `--select ALL`. Pyright reports zero errors and warnings, and all 216 tests pass.
+
+All 83 strategies have individual environment switches. Disabled rules are excluded from evaluation and the strategy vote denominator.
+
+The local and example configurations enable 50 strategies selected using the existing XAUUSD M1 sample and published indicator coverage. Forward and other-timeframe validation remain open.
