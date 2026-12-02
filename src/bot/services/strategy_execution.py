@@ -9,7 +9,12 @@ from time import time
 from typing import TYPE_CHECKING, Any
 
 from bot.services.mt5 import MT5ServiceError, MT5UncertainOrderError
-from bot.services.strategy import MINUTE
+from bot.services.strategy import (
+    ACTIVE_VOTE_THRESHOLD,
+    vote_counts,
+    vote_direction,
+)
+from bot.services.timeframe import Timeframe
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -71,9 +76,11 @@ class StrategyExecution:
         journal: Path,
         *,
         volume: Decimal | None = None,
+        timeframe: Timeframe = Timeframe.M1,
     ) -> None:
         self.service = service
         self.settings = settings
+        self.timeframe = timeframe
         self.volume = volume
         service.validate_settings(settings)
         demo_account(service, settings)
@@ -87,45 +94,77 @@ class StrategyExecution:
         self.slip = settings.MT5_SLIPPAGE_ALLOWANCE
         self.fee = settings.MT5_ROUND_TRIP_COST_PER_LOT
         self.symbol = settings.MT5_SYMBOL
+        if volume is not None:
+            self.validate_volume(volume, service.symbol_info(self.symbol))
         self.scope = (settings.MT5_SERVER, settings.MT5_LOGIN, self.symbol)
         self.journal = journal
         with open_journal(journal) as db:
+            db.execute("BEGIN IMMEDIATE")
+            columns = db.execute("PRAGMA table_info(attempts)").fetchall()
+            legacy = bool(columns) and "timeframe" not in {row[1] for row in columns}
+            if legacy:
+                db.execute("ALTER TABLE attempts RENAME TO attempts_m1")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS attempts (server TEXT, login INTEGER, "
                 "symbol TEXT, "
                 "bar INTEGER, strategy TEXT, magic INTEGER, status TEXT, deal INTEGER, "
-                "PRIMARY KEY(server,login,symbol,bar))",
+                "timeframe TEXT NOT NULL, "
+                "PRIMARY KEY(server,login,symbol,timeframe,bar))",
             )
+
+            if legacy:
+                db.execute("INSERT INTO attempts SELECT *, 'M1' FROM attempts_m1")
+                db.execute("DROP TABLE attempts_m1")
 
     def reconcile(self) -> None:
         with open_journal(self.journal) as db:
             pending = db.execute(
-                "SELECT bar,magic FROM attempts WHERE server=? AND login=? "
-                "AND symbol=? "
-                "AND status='pending'",
+                "SELECT bar,magic,timeframe,status FROM attempts "
+                "WHERE server=? AND login=? AND symbol=? "
+                "AND (status='pending' OR status LIKE 'fc-%')",
                 self.scope,
             ).fetchone()
             if not pending:
                 return
-            bar, magic = pending
+            bar, magic, timeframe, phase = pending
+            comment = f"fb-{timeframe.lower()}-{bar}" if phase == "pending" else phase
             deals = self.service.deals_between(bar - 86400, int(time()) + 86400)
             for deal in deals:
                 if (
                     deal.get("symbol") == self.symbol
                     and deal.get("magic") == magic
-                    and deal.get("comment") == f"fb-m1-{bar}"
+                    and deal.get("comment") == comment
                     and deal.get("ticket")
                 ):
+                    if phase != "pending":
+                        identifier = int(phase.rsplit("-", 1)[1], 16)
+                        if (
+                            deal.get("position_id") != identifier
+                            or deal.get("entry") != self.service.mt5.DEAL_ENTRY_OUT
+                        ):
+                            continue
+                        if any(
+                            p.get("identifier") == identifier
+                            for p in self.service.positions(self.symbol)
+                        ):
+                            break
                     demo_account(self.service, self.settings)
                     db.execute(
-                        "UPDATE attempts SET status='filled',deal=? WHERE server=? "
+                        "UPDATE attempts SET status=?,deal=? WHERE server=? "
                         "AND login=? "
-                        "AND symbol=? AND bar=? AND status='pending'",
-                        (deal["ticket"], *self.scope, bar),
+                        "AND symbol=? AND timeframe=? AND bar=? AND status=?",
+                        (
+                            "filled" if phase == "pending" else "closed",
+                            deal["ticket"],
+                            *self.scope,
+                            timeframe,
+                            bar,
+                            phase,
+                        ),
                     )
                     return
             raise MT5ServiceError(
-                f"Awaiting broker reconciliation for fb-m1-{bar}; inspect MT5 history"
+                f"Awaiting broker reconciliation for {comment}; inspect MT5 history"
             )
 
     def reserve(self, bar: int, strategy: str) -> None:
@@ -133,29 +172,40 @@ class StrategyExecution:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
                 "SELECT 1 FROM attempts WHERE server=? AND login=? AND symbol=? "
-                "AND (bar=? OR status='pending')",
-                (*self.scope, bar),
+                "AND ((timeframe=? AND bar=?) "
+                "OR status='pending' OR status LIKE 'fc-%')",
+                (*self.scope, self.timeframe.name, bar),
             ).fetchone():
                 raise MT5ServiceError(
                     "Candle already attempted or unresolved order pending"
                 )
             db.execute(
-                "INSERT INTO attempts VALUES (?,?,?,?,?,?,'pending',NULL)",
-                (*self.scope, bar, strategy, self.settings.MT5_MAGIC),
+                "INSERT INTO attempts VALUES (?,?,?,?,?,?,'pending',NULL,?)",
+                (
+                    *self.scope,
+                    bar,
+                    strategy,
+                    self.settings.MT5_MAGIC,
+                    self.timeframe.name,
+                ),
             )
 
     def finish(self, bar: int, status: str, deal: int | None = None) -> None:
         with open_journal(self.journal) as db:
             db.execute(
                 "UPDATE attempts SET status=?,deal=? WHERE server=? AND login=? "
-                "AND symbol=? AND bar=?",
-                (status, deal, *self.scope, bar),
+                "AND symbol=? AND timeframe=? AND bar=?",
+                (status, deal, *self.scope, self.timeframe.name, bar),
             )
 
     def market(self, bar: int, signal: Breakout) -> tuple[Decimal, Decimal, Decimal]:
         settings = self.settings
-        age = time() + settings.mt5_quote_utc_offset_seconds - (bar + MINUTE)
-        if not 0 <= age < min(MINUTE, settings.MAX_SIGNAL_AGE_SECONDS):
+        age = (
+            time()
+            + settings.mt5_quote_utc_offset_seconds
+            - (bar + self.timeframe.seconds)
+        )
+        if not 0 <= age < min(self.timeframe.seconds, settings.MAX_SIGNAL_AGE_SECONDS):
             raise MT5ServiceError("Strategy candle expired")
         tick = self.service.fresh_quote(settings)
         bid, ask = Decimal(str(tick["bid"])), Decimal(str(tick["ask"]))
@@ -173,6 +223,91 @@ class StrategyExecution:
         ):
             raise MT5ServiceError("Position or pending order already exists on symbol")
 
+    def strategy_positions(self) -> list[dict[str, Any]]:
+        if self.service.pending_orders(self.symbol):
+            raise MT5ServiceError("Pending order already exists on symbol")
+        positions = self.service.positions(self.symbol)
+        with open_journal(self.journal) as db:
+            for position in positions:
+                identifier = position.get("identifier")
+                if not identifier or position.get("magic") != self.settings.MT5_MAGIC:
+                    raise MT5ServiceError("Unmanaged position already exists on symbol")
+                history = self.service.position_deals(identifier)
+                # A netting position may also contain another operator's entries.
+                entries = [
+                    d
+                    for d in history
+                    if d.get("entry") != self.service.mt5.DEAL_ENTRY_OUT
+                ]
+                for entry in entries:
+                    if (
+                        entry.get("entry") != self.service.mt5.DEAL_ENTRY_IN
+                        or entry.get("magic") != self.settings.MT5_MAGIC
+                        or not db.execute(
+                            "SELECT 1 FROM attempts "
+                            "WHERE server=? AND login=? AND symbol=? "
+                            "AND deal=? AND status IN ('filled','partial') "
+                            "AND 'fb-' || lower(timeframe) || '-' || bar = ?",
+                            (*self.scope, entry.get("ticket"), entry.get("comment")),
+                        ).fetchone()
+                    ):
+                        raise MT5ServiceError(
+                            "Cannot verify strategy ownership of position"
+                        )
+                if not entries:
+                    raise MT5ServiceError("Missing opening deal for strategy position")
+        return positions
+
+    def change_phase(self, bar: int, previous: str, current: str) -> None:
+        with open_journal(self.journal) as db:
+            updated = db.execute(
+                "UPDATE attempts SET status=? WHERE server=? AND login=? AND symbol=? "
+                "AND timeframe=? AND bar=? AND status=?",
+                (current, *self.scope, self.timeframe.name, bar, previous),
+            )
+            if updated.rowcount != 1:
+                raise MT5ServiceError("Replacement attempt already reconciled")
+
+    def close_previous(
+        self, bar: int, signal: Breakout, position: dict[str, Any], login: int
+    ) -> None:
+        ticket, identifier = position["ticket"], position["identifier"]
+        comment = f"fc-{self.timeframe.name.lower()}-{bar:x}-{identifier:x}"
+
+        def guard() -> None:
+            demo_account(self.service, self.settings)
+            self.market(bar, signal)
+            current = next(
+                (p for p in self.strategy_positions() if p["ticket"] == ticket), {}
+            )
+            if any(
+                current.get(k) != position[k] for k in ("identifier", "type", "volume")
+            ):
+                raise MT5ServiceError("Strategy position changed before close")
+            self.change_phase(bar, "pending", comment)
+
+        result = self.service.close_position(
+            ticket,
+            self.settings,
+            submit=True,
+            comment=comment,
+            before_send=guard,
+            demo_identity=(login, self.settings.MT5_SERVER),
+        )
+        if result["status"] != "filled":
+            raise MT5ServiceError("Previous position only partially closed")
+        self.change_phase(bar, comment, "pending")
+
+    def validate_volume(self, volume: Decimal, info: dict[str, Any]) -> None:
+        minimum = amount(info.get("volume_min"), "minimum lot")
+        maximum = amount(info.get("volume_max"), "maximum lot")
+        step = amount(info.get("volume_step"), "lot step")
+        if not volume.is_finite() or not minimum <= volume <= maximum or volume % step:
+            raise MT5ServiceError(
+                f"{self.symbol} cannot accept {volume} lots. "
+                f"Broker minimum {minimum}, maximum {maximum}, step {step} lots."
+            )
+
     def order_volume(
         self,
         info: dict[str, Any],
@@ -180,18 +315,13 @@ class StrategyExecution:
         budget: Decimal,
         prices: tuple[Decimal, Decimal],
     ) -> Decimal:
+        if self.volume is not None:
+            self.validate_volume(self.volume, info)
+            return self.volume
+
         minimum = amount(info.get("volume_min"), "minimum lot")
         maximum = amount(info.get("volume_max"), "maximum lot")
         step = amount(info.get("volume_step"), "lot step")
-        if self.volume is not None:
-            if not self.volume.is_finite() or not minimum <= self.volume <= maximum:
-                raise MT5ServiceError(
-                    f"Volume must be between {minimum} and {maximum} lots"
-                )
-            if self.volume % step:
-                raise MT5ServiceError(f"Volume must be a multiple of {step} lots")
-            return self.volume
-
         per_lot = (
             self.service.calc_profit(side, self.symbol, minimum, *prices) / minimum
             + self.fee
@@ -267,7 +397,7 @@ class StrategyExecution:
                 "sl": float(signal.stop),
                 "tp": float(signal.target),
                 "magic": settings.MT5_MAGIC,
-                "comment": f"fb-m1-{bar}",
+                "comment": f"fb-{self.timeframe.name.lower()}-{bar}",
                 "type_time": service.mt5.ORDER_TIME_GTC,
                 "type_filling": service.get_filling_mode(self.symbol),
                 "deviation": min(service.deviation, int(self.slip // point)),
@@ -278,15 +408,25 @@ class StrategyExecution:
         )
 
     def execute(self, bar: int, decisions: list[Decision]) -> str:
-        signals = [d for d in decisions if d.signal is not None]
-        if not signals:
-            return "No signal"
-        if len({d.signal.side for d in signals if d.signal}) > 1:
-            return "Skipped · conflicting BUY and SELL signals"
+        expected_names = [name for name, _, _ in self.settings.strategy_rules]
+        if [d.name for d in decisions] != expected_names:
+            return "Skipped · incomplete or inconsistent strategy ballot"
+        buys, sells = vote_counts(decisions)
+        side = vote_direction(
+            buys,
+            sells,
+            len(decisions),
+            ignore_abstains=self.settings.STRATEGY_IGNORE_ABSTAINS,
+        )
+        if side is None:
+            if self.settings.STRATEGY_IGNORE_ABSTAINS:
+                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of active votes"
+            return "Skipped · no strict majority"
+        signals = [d for d in decisions if d.signal and d.signal.side == side]
         try:
             account = demo_account(self.service, self.settings)
             self.reconcile()
-            self.flat()
+            positions = self.strategy_positions()
             reasons = []
             for decision in signals:
                 if decision.signal is None:
@@ -296,10 +436,33 @@ class StrategyExecution:
                 except MT5ServiceError as exc:
                     reasons.append(str(exc))
                     continue
-                return self.submit(bar, decision.name, decision.signal, prepared)
+                return self.submit(
+                    bar, decision.name, decision.signal, prepared, positions
+                )
             return "Skipped · " + ", ".join(dict.fromkeys(reasons))
         except MT5ServiceError as exc:
             return f"Skipped · {exc}"
+
+    def recheck_entry(
+        self,
+        bar: int,
+        signal: Breakout,
+        loss: Decimal,
+        margin: Decimal,
+        quote: tuple[Decimal, Decimal],
+    ) -> None:
+        self.flat()
+        bid, ask, _ = self.market(bar, signal)
+        if (bid, ask) != quote:
+            raise MT5ServiceError("Quote changed during broker check")
+        current = demo_account(self.service, self.settings)
+        budget = (
+            amount(current.get("equity"), "equity") * self.settings.RISK_PERCENT / 100
+        )
+        if loss > budget or margin > amount(
+            current.get("margin_free"), "free margin", zero=True
+        ):
+            raise MT5ServiceError("Account risk or margin changed")
 
     def submit(
         self,
@@ -307,33 +470,34 @@ class StrategyExecution:
         name: str,
         signal: Breakout,
         prepared: tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]],
+        positions: list[dict[str, Any]],
     ) -> str:
         request, loss, margin, quote = prepared
         reserved = False
+        closed = 0
 
         def guard() -> None:
             nonlocal reserved
-            self.reserve(bar, name)
-            reserved = True
-            self.flat()
-            bid, ask, _ = self.market(bar, signal)
-            if (bid, ask) != quote:
-                raise MT5ServiceError("Quote changed during broker check")
-            current = demo_account(self.service, self.settings)
-            budget = (
-                amount(current.get("equity"), "equity")
-                * self.settings.RISK_PERCENT
-                / 100
-            )
-            if loss > budget or margin > amount(
-                current.get("margin_free"), "free margin", zero=True
-            ):
-                raise MT5ServiceError("Account risk or margin changed")
+            if not reserved:
+                self.reserve(bar, name)
+                reserved = True
+            self.recheck_entry(bar, signal, loss, margin, quote)
 
         login = self.settings.MT5_LOGIN
         if login is None:
             raise MT5ServiceError("Missing configured demo login")
         try:
+            if positions:
+                self.service.checked_request(request, submit=False)
+                self.reserve(bar, name)
+                reserved = True
+                for position in positions:
+                    self.close_previous(bar, signal, position, login)
+                    closed += 1
+                self.flat()
+                request, loss, margin, quote = self.request(
+                    bar, signal, demo_account(self.service, self.settings)
+                )
             result = self.service.checked_request(
                 request,
                 submit=True,
@@ -345,9 +509,14 @@ class StrategyExecution:
         except MT5ServiceError as exc:
             if reserved:
                 self.finish(bar, "rejected")
-            return f"Skipped · {exc}"
+            return (
+                f"Closed {closed} · entry skipped · {exc}"
+                if closed
+                else f"Skipped · {exc}"
+            )
         self.finish(bar, result["status"], result["deal"])
+        prefix = f"Closed {closed} · " if closed else ""
         return (
-            f"{name} · {result['status']} {request['volume']} lots "
+            f"{prefix}{name} · {result['status']} {request['volume']} lots "
             f"· deal {result['deal']}"
         )

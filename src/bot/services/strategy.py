@@ -1,4 +1,4 @@
-"""Read-only XAUUSD rules evaluated on contiguous, closed M1 candles."""
+"""Read-only XAUUSD rules evaluated on contiguous, closed candles."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ from math import isfinite
 from typing import Literal
 
 from bot.services.strategy_indicators import TRIGGERS, Bar, Trigger
+from bot.services.timeframe import Timeframe
 
 MINUTE = 60
 BREAKOUT_BARS = 2
@@ -70,12 +71,15 @@ def candle_rule(trigger: Trigger) -> Callable[[list[Bar]], Breakout | None]:
     return evaluate_window
 
 
-RULES: tuple[tuple[str, int, Callable[[list[Bar]], Breakout | None]], ...] = (
+type Rule = tuple[str, int, Callable[[list[Bar]], Breakout | None]]
+
+RULES: tuple[Rule, ...] = (
     ("breakout-1", BREAKOUT_BARS, range_breakout),
     ("channel-20", SLOW + 1, range_breakout),
     ("sma-cross-5-20", SLOW + 1, sma_cross),
     *((name, length, candle_rule(trigger)) for name, length, trigger in TRIGGERS),
 )
+ACTIVE_VOTE_THRESHOLD = 90
 HISTORY_COUNT = max(length for _, length, _ in RULES) + 1
 
 
@@ -86,23 +90,44 @@ class Decision:
     signal: Breakout | None = None
 
 
+def vote_counts(decisions: list[Decision]) -> tuple[int, int]:
+    sides = [decision.signal.side for decision in decisions if decision.signal]
+    return sides.count("buy"), sides.count("sell")
+
+
+def vote_direction(
+    buys: int, sells: int, total: int, *, ignore_abstains: bool
+) -> Literal["buy", "sell"] | None:
+    if ignore_abstains:
+        qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * (buys + sells)
+    else:
+        qualifies = max(buys, sells) > total // 2
+    if not qualifies:
+        return None
+    return "buy" if buys > sells else "sell"
+
+
 def evaluate_all(
     bars: tuple[Bar, ...],
     now: float,
     after: int,
+    timeframe: Timeframe = Timeframe.M1,
+    *,
+    rules: tuple[Rule, ...] = RULES,
 ) -> tuple[int, list[Decision]] | None:
-    closed = sorted(bar for bar in bars if bar[0] + MINUTE <= now)
+    interval = timeframe.seconds
+    closed = sorted(bar for bar in bars if bar[0] + interval <= now)
     if not closed:
         return None
     stamp = closed[-1][0]
-    if stamp <= after or now >= stamp + 2 * MINUTE:
+    if stamp <= after or now >= stamp + 2 * interval:
         return None
 
     decisions = []
-    for name, length, rule in RULES:
+    for name, length, rule in rules:
         window = closed[-length:]
         if len(window) < length or any(
-            b[0] - a[0] != MINUTE for a, b in pairwise(window)
+            b[0] - a[0] != interval for a, b in pairwise(window)
         ):
             decisions.append(Decision(name, "waiting for consecutive bars"))
         elif any(

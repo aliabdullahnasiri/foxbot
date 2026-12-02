@@ -6,9 +6,23 @@ import pytest
 from click.testing import CliRunner
 
 from bot.core.cli import main
-from bot.services.strategy import RULES, Breakout, evaluate, evaluate_all
+from bot.services.strategy import (
+    RULES,
+    Breakout,
+    evaluate,
+    evaluate_all,
+    vote_direction,
+)
 
 BARS = ((60, 103, 100, 102), (120, 106, 102, 104), (180, 110, 90, 95))
+
+
+@pytest.mark.parametrize(
+    ("buys", "sells", "expected"),
+    [(0, 37, "sell"), (10, 1, "buy"), (9, 1, None), (1, 8, None), (0, 0, None)],
+)
+def test_active_vote_direction_requires_more_than_ninety_percent(buys, sells, expected):
+    assert vote_direction(buys, sells, len(RULES), ignore_abstains=True) == expected
 
 
 def test_breakout_uses_closed_bars_and_ignores_duplicate():
@@ -92,7 +106,7 @@ def test_rule_warms_up_and_can_generate_both_sides(name, length, rule, varied_ba
 
 
 def test_rules_ignore_flat_market_and_incomplete_candle():
-    assert len({name for name, _, _ in RULES}) == 33
+    assert len({name for name, _, _ in RULES}) == 83
     bars = tuple((i * 60, 100, 100, 100) for i in range(61))
     result = evaluate_all((*bars, (3660, 110, 99, 109)), 3660, -1)
     assert result is not None

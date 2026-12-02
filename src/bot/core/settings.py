@@ -1,7 +1,20 @@
 from decimal import Decimal
+from typing import cast
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    InitSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from bot.services.strategy import RULES, Rule
+
+
+def strategy_env_key(name: str) -> str:
+    return f"STRATEGY_{name.upper().replace('-', '_')}_ENABLED"
 
 
 class Settings(BaseSettings):
@@ -42,11 +55,45 @@ class Settings(BaseSettings):
     MAX_QUOTE_AGE_SECONDS: int = Field(default=10, gt=0)
     ENABLE_TRADING: bool = False
     ENABLE_REAL_TRADING: bool = False
+    STRATEGY_IGNORE_ABSTAINS: bool = False
+    strategy_enabled: dict[str, bool] = Field(default_factory=dict)
     MT5_SLIPPAGE_ALLOWANCE: Decimal | None = Field(default=None, gt=0)
     MT5_ROUND_TRIP_COST_PER_LOT: Decimal | None = Field(default=None, ge=0)
 
     # Logging
     LOG_LEVEL: str = "INFO"
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        env_source = cast("EnvSettingsSource", env_settings)
+        dotenv_vars = cast("EnvSettingsSource", dotenv_settings).env_vars
+        flags = {}
+        for name, _, _ in RULES:
+            key = strategy_env_key(name)
+            if not env_source.case_sensitive:
+                key = key.lower()
+            value = env_source.env_vars.get(key, dotenv_vars.get(key))
+            if value is not None:
+                flags[name] = value
+        strategy_flags = InitSettingsSource(settings_cls, {"strategy_enabled": flags})
+        return (
+            init_settings,
+            strategy_flags,
+            env_settings,
+            dotenv_settings,
+            file_secret_settings,
+        )
+
+    @property
+    def strategy_rules(self) -> tuple[Rule, ...]:
+        return tuple(rule for rule in RULES if self.strategy_enabled.get(rule[0], True))
 
     @property
     def mt5_quote_utc_offset_seconds(self) -> int:

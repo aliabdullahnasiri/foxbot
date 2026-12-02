@@ -21,8 +21,9 @@ from bot.services.mt5 import (
     MT5Service,
     MT5ServiceError,
 )
-from bot.services.strategy import Breakout, Decision
-from bot.services.strategy_execution import StrategyExecution
+from bot.services.strategy import RULES, Breakout, Decision
+from bot.services.strategy_execution import StrategyExecution, open_journal
+from bot.services.timeframe import Timeframe
 
 SYMBOL = "XAUUSD.m"
 
@@ -617,9 +618,13 @@ def test_stop_monitor_recovery_fails_closed(service, execution, monkeypatch, res
     remote.order_check.assert_not_called()
 
 
-def test_strategy_dry_run_reads_bars_and_checks_quote(bridge, tmp_path, monkeypatch):
+@pytest.mark.parametrize("enabled", [True, False])
+def test_strategy_dry_run_reads_bars_and_checks_quote(
+    bridge, tmp_path, monkeypatch, enabled
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MT5_SYMBOL", SYMBOL)
+    monkeypatch.setenv("STRATEGY_BREAKOUT_1_ENABLED", str(enabled).lower())
     monkeypatch.setattr(strategy_cli, "time", lambda: 181.0)
     monkeypatch.setattr(mt5, "time", lambda: 181.0)
     bridge.remote.TIMEFRAME_M1 = MetaTrader5.TIMEFRAME_M1
@@ -636,16 +641,16 @@ def test_strategy_dry_run_reads_bars_and_checks_quote(bridge, tmp_path, monkeypa
         time_msc=180500,
     )
 
-    result = CliRunner().invoke(main, ["strategy", "run", "--once"])
+    result = CliRunner().invoke(main, ["strategy", "run", "--once", "-t", "M1"])
 
     assert result.exit_code == 0, result.output
     assert "Strategy monitor" in result.output
-    assert "33 strategies" in result.output
+    assert f"{82 + enabled} strategies" in result.output
     assert "1970-01-01 00:03 UTC" in result.output
-    assert "Spread 0.25" in result.output
-    assert "breakout-1" in result.output
+    assert ("Spread 0.25" in result.output) == enabled
+    assert ("breakout-1" in result.output) == enabled
     assert "BUY" in result.output
-    assert "Passed" in result.output
+    assert ("Passed" in result.output) == enabled
     assert "Warming up" in result.output
     assert "channel-20" in result.output
     bridge.remote.copy_rates_from_pos.assert_called_once_with(
@@ -654,9 +659,69 @@ def test_strategy_dry_run_reads_bars_and_checks_quote(bridge, tmp_path, monkeypa
         0,
         62,
     )
-    bridge.remote.symbol_info_tick.assert_called_once()
+    assert bridge.remote.symbol_info_tick.call_count == int(enabled)
     bridge.remote.order_check.assert_not_called()
     bridge.remote.order_send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (9, True, False, 0),
+        (10, True, False, 1),
+        (18, False, False, 0),
+        (1, True, True, 1),
+    ],
+)
+def test_all_timeframes_finish_scan_before_one_trade(
+    execution, tmp_path, monkeypatch, case
+):
+    support, submit, ignore_abstains, expected = case
+    bridge, settings, _ = execution
+    settings.STRATEGY_IGNORE_ABSTAINS = ignore_abstains
+    bridge.allow_send = bool(expected)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("bot.core.settings.get_settings", lambda: settings)
+    periods = {}
+    for period in Timeframe:
+        key = f"TIMEFRAME_{period.name}"
+        value = getattr(MetaTrader5, key)
+        setattr(bridge.remote, key, value)
+        periods[value] = period
+    closed = int(time()) - 1
+
+    def rates(_symbol, code, _start, count):
+        period = periods[code]
+        rows = [
+            {
+                "time": closed - i * period.seconds,
+                "high": 2499,
+                "low": 2498,
+                "close": 2499,
+            }
+            for i in range(count, 0, -1)
+        ]
+        if list(Timeframe).index(period) < support:
+            rows[-1].update(high=2501, low=2499, close=2500)
+        return rows
+
+    bridge.remote.copy_rates_from_pos = Mock(side_effect=rates)
+
+    def send(_request):
+        assert bridge.remote.copy_rates_from_pos.call_count == len(Timeframe)
+        return record(retcode=MetaTrader5.TRADE_RETCODE_DONE, deal=123, order=456)
+
+    bridge.remote.order_send.side_effect = send
+    args = ["strategy", "run", "--once"]
+    if submit:
+        args.extend(["--submit", "--volume", "0.01"])
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert "All timeframes" in result.output
+    assert f"BUY {support}" in result.output
+    assert ("BUY 100.00%" if ignore_abstains else "Need 10 of 18") in result.output
+    assert bridge.remote.copy_rates_from_pos.call_count == len(Timeframe)
+    assert bridge.remote.order_send.call_count == expected
 
 
 def test_strategy_live_view_refreshes_then_restores_terminal(
@@ -680,7 +745,7 @@ def test_strategy_live_view_refreshes_then_restores_terminal(
     screen = Console(file=stream, force_terminal=True, width=60, height=48)
     monkeypatch.setattr(strategy_cli, "console", screen)
 
-    result = CliRunner().invoke(main, ["strategy", "run"])
+    result = CliRunner().invoke(main, ["strategy", "run", "-t", "M1"])
 
     assert result.exit_code == 1
     rendered = stream.getvalue()
@@ -693,12 +758,59 @@ def test_strategy_live_view_refreshes_then_restores_terminal(
     bridge.remote.order_send.assert_not_called()
 
 
-def strategy_signal(side: Literal["buy", "sell"] = "buy") -> Decision:
-    stop, target = (2498, 2504) if side == "buy" else (2504, 2498)
-    return Decision(
-        "test-rule",
-        "candidate",
-        Breakout(side, Decimal(2500), Decimal(stop), Decimal(target)),
+def strategy_votes(
+    side: Literal["buy", "sell"] = "buy", votes: int = 42
+) -> list[Decision]:
+    opposite = "sell" if side == "buy" else "buy"
+    decisions = []
+    for i, (name, _, _) in enumerate(RULES):
+        direction = side if i < votes else opposite
+        stop, target = (2498, 2504) if direction == "buy" else (2504, 2498)
+        decisions.append(
+            Decision(
+                name,
+                "candidate",
+                Breakout(direction, Decimal(2500), Decimal(stop), Decimal(target)),
+            )
+        )
+    return decisions
+
+
+def test_strategy_submits_sell_with_only_active_votes(execution, service, tmp_path):
+    bridge, settings, _ = execution
+    bridge.allow_send = True
+    decisions = strategy_votes("sell", 37)
+    decisions[37:] = [
+        Decision(decision.name, "no signal") for decision in decisions[37:]
+    ]
+    engine = StrategyExecution(service, settings, tmp_path / "journal")
+    bar = int(time()) - 61
+
+    assert "no strict majority" in engine.execute(bar, decisions)
+    bridge.remote.order_send.assert_not_called()
+
+    settings.STRATEGY_IGNORE_ABSTAINS = True
+    assert "filled" in engine.execute(bar, decisions)
+    request = bridge.remote.order_send.call_args.args[0]
+    assert request["type"] == MetaTrader5.ORDER_TYPE_SELL
+    bridge.remote.order_check.assert_called_once_with(request)
+    bridge.remote.order_send.assert_called_once()
+
+
+def test_strategy_submission_accepts_only_enabled_rules(execution, service, tmp_path):
+    bridge, settings, _ = execution
+    bridge.allow_send = True
+    settings.strategy_enabled = {name: name == "breakout-1" for name, _, _ in RULES}
+    engine = StrategyExecution(service, settings, tmp_path / "journal")
+    bar = int(time()) - 61
+    decisions = strategy_votes("sell", 1)
+
+    assert "inconsistent strategy ballot" in engine.execute(bar, decisions)
+    bridge.remote.order_send.assert_not_called()
+    assert "filled" in engine.execute(bar, decisions[:1])
+    assert (
+        bridge.remote.order_send.call_args.args[0]["type"]
+        == MetaTrader5.ORDER_TYPE_SELL
     )
 
 
@@ -711,7 +823,7 @@ def test_strategy_sends_one_checked_risk_sized_order_across_restarts(
     journal = tmp_path / "attempts.sqlite3"
     engine = StrategyExecution(service, settings, journal)
     bar = int(time()) - 61
-    signals = [strategy_signal(side)] * 2
+    signals = strategy_votes(side)
     assert "filled" in engine.execute(bar, signals)
     request = bridge.remote.order_send.call_args.args[0]
     signal = signals[0].signal
@@ -766,7 +878,7 @@ def test_strategy_rejects_broker_conditions(execution, service, tmp_path, case):
     engine = StrategyExecution(service, settings, tmp_path / "journal")
     remote = getattr(bridge.remote, method)
     remote.return_value = remote.return_value._replace(**changes)
-    assert reason in engine.execute(int(time()) - 61, [strategy_signal()])
+    assert reason in engine.execute(int(time()) - 61, strategy_votes())
 
 
 @pytest.mark.parametrize("method", ["positions_get", "orders_get"])
@@ -774,16 +886,96 @@ def test_strategy_requires_flat_symbol(execution, service, tmp_path, method):
     bridge, settings, _ = execution
     engine = StrategyExecution(service, settings, tmp_path / "journal")
     getattr(bridge.remote, method).return_value = (record(symbol=SYMBOL, ticket=1),)
-    assert "already exists" in engine.execute(int(time()) - 61, [strategy_signal()])
+    assert "already exists" in engine.execute(int(time()) - 61, strategy_votes())
+
+
+@pytest.fixture
+def previous_strategy_position(execution, service, tmp_path):
+    bridge, settings, _ = execution
+    engine = StrategyExecution(service, settings, tmp_path / "journal")
+    bar = int(time()) - 61
+    engine.reserve(bar - 60, "previous")
+    engine.finish(bar - 60, "filled", 21)
+    bridge.remote.positions_get.return_value = (
+        record(
+            ticket=34,
+            identifier=33,
+            type=MetaTrader5.POSITION_TYPE_BUY,
+            symbol=SYMBOL,
+            volume=0.01,
+            magic=settings.MT5_MAGIC,
+        ),
+    )
+    bridge.remote.history_deals_get.return_value = (
+        record(
+            ticket=21,
+            entry=MetaTrader5.DEAL_ENTRY_IN,
+            magic=settings.MT5_MAGIC,
+            comment=f"fb-m1-{bar - 60}",
+        ),
+    )
+    return bridge, engine, bar
+
+
+@pytest.mark.parametrize("side", ["buy", "sell"])
+def test_strategy_replaces_previous_position(previous_strategy_position, side):
+    bridge, engine, bar = previous_strategy_position
+    bridge.allow_send = True
+
+    def fill(request):
+        if "position" in request:
+            assert request["position"] == 34
+            bridge.remote.positions_get.return_value = ()
+        return record(retcode=MetaTrader5.TRADE_RETCODE_DONE, deal=77)
+
+    bridge.remote.order_send.side_effect = fill
+    assert "Closed 1" in engine.execute(bar, strategy_votes(side))
+    assert bridge.remote.order_send.call_count == 2
+    replacement = bridge.remote.order_send.call_args.args[0]
+    assert replacement["type"] == (
+        MetaTrader5.ORDER_TYPE_BUY if side == "buy" else MetaTrader5.ORDER_TYPE_SELL
+    )
+    assert "already attempted" in engine.execute(bar, strategy_votes(side))
+    assert bridge.remote.order_send.call_count == 2
+
+
+def test_replacement_requires_valid_entry(previous_strategy_position):
+    bridge, engine, bar = previous_strategy_position
+    bridge.remote.order_check.return_value = record(retcode=1, comment="invalid")
+    assert "order check failed" in engine.execute(bar, strategy_votes())
+    bridge.remote.order_send.assert_not_called()
+
+
+def test_uncertain_close_blocks_reopening(previous_strategy_position):
+    bridge, engine, bar = previous_strategy_position
+    bridge.allow_send = True
+    bridge.remote.order_send.side_effect = OSError("IPC lost")
+    assert "Pending reconciliation" in engine.execute(bar, strategy_votes())
+    assert "Awaiting broker reconciliation" in engine.execute(bar, strategy_votes())
+    comment = bridge.remote.order_send.call_args.args[0]["comment"]
+    bridge.remote.positions_get.return_value = ()
+    bridge.remote.history_deals_get.return_value = (
+        record(
+            ticket=22,
+            entry=MetaTrader5.DEAL_ENTRY_OUT,
+            position_id=33,
+            symbol=SYMBOL,
+            magic=engine.settings.MT5_MAGIC,
+            comment=comment,
+        ),
+    )
+    assert "already attempted" in engine.execute(bar, strategy_votes())
+    bridge.remote.order_send.assert_called_once()
 
 
 def test_strategy_requires_fresh_unambiguous_signal(execution, service, tmp_path):
     _, settings, _ = execution
     engine = StrategyExecution(service, settings, tmp_path / "journal")
-    assert "expired" in engine.execute(int(time()) - 180, [strategy_signal()])
-    assert "conflicting" in engine.execute(
-        int(time()) - 61, [strategy_signal(), strategy_signal("sell")]
-    )
+    assert "expired" in engine.execute(int(time()) - 180, strategy_votes())
+    votes = strategy_votes(votes=41)
+    votes[-1] = Decision(votes[-1].name, "no signal")
+    assert "no strict majority" in engine.execute(int(time()) - 61, votes)
+    assert "ballot" in engine.execute(int(time()) - 61, votes[:1] * len(RULES))
 
 
 def test_strategy_verifies_account_at_dispatch(execution, service, tmp_path):
@@ -795,7 +987,7 @@ def test_strategy_verifies_account_at_dispatch(execution, service, tmp_path):
         account,
         account._replace(trade_mode=MetaTrader5.ACCOUNT_TRADE_MODE_REAL),
     ]
-    assert "rejected" in engine.execute(int(time()) - 61, [strategy_signal()])
+    assert "rejected" in engine.execute(int(time()) - 61, strategy_votes())
 
 
 def test_strategy_pending_reconciles_only_with_matching_deal(
@@ -806,7 +998,7 @@ def test_strategy_pending_reconciles_only_with_matching_deal(
     bridge.allow_send = True
     bridge.remote.order_send.side_effect = OSError("IPC lost")
     bar = int(time()) - 61
-    signals = [strategy_signal()]
+    signals = strategy_votes()
     assert "Pending reconciliation" in engine.execute(bar, signals)
     assert "Awaiting broker reconciliation" in engine.execute(bar, signals)
     bridge.remote.history_deals_get.return_value = (
@@ -818,49 +1010,106 @@ def test_strategy_pending_reconciles_only_with_matching_deal(
     bridge.remote.order_send.assert_called_once()
 
 
+def test_legacy_pending_order_blocks_other_timeframes(execution, service, tmp_path):
+    bridge, settings, _ = execution
+    journal = tmp_path / "journal"
+    bar = int(time()) - 301
+    with open_journal(journal) as db:
+        db.execute(
+            "CREATE TABLE attempts (server TEXT, login INTEGER, symbol TEXT, "
+            "bar INTEGER, strategy TEXT, magic INTEGER, status TEXT, deal INTEGER, "
+            "PRIMARY KEY(server,login,symbol,bar))"
+        )
+        db.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,'old-rule',?,'pending',NULL)",
+            (settings.MT5_SERVER, settings.MT5_LOGIN, SYMBOL, bar, settings.MT5_MAGIC),
+        )
+    engine = StrategyExecution(service, settings, journal, timeframe=Timeframe.M5)
+    assert "Awaiting broker reconciliation" in engine.execute(bar, strategy_votes())
+    bridge.remote.history_deals_get.return_value = (
+        record(
+            ticket=99, magic=settings.MT5_MAGIC, symbol=SYMBOL, comment=f"fb-m1-{bar}"
+        ),
+    )
+    engine.reconcile()
+    engine.reserve(bar, "m5-rule")
+    with open_journal(journal) as db:
+        assert db.execute(
+            "SELECT timeframe,status,deal FROM attempts ORDER BY timeframe"
+        ).fetchall() == [
+            ("M1", "filled", 99),
+            ("M5", "pending", None),
+        ]
+    bridge.remote.order_send.assert_not_called()
+
+
 @pytest.mark.parametrize("volume", [None, "0.03"])
-def test_strategy_submit_cli_executes_signal(execution, tmp_path, monkeypatch, volume):
+@pytest.mark.parametrize("period", [Timeframe.M1, Timeframe.M5])
+def test_strategy_submit_cli_executes_signal(
+    execution, tmp_path, monkeypatch, volume, period
+):
     bridge, settings, _ = execution
     bridge.allow_send = True
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("bot.core.settings.get_settings", lambda: settings)
-    bar = int(time()) - 61
-    bridge.remote.TIMEFRAME_M1 = MetaTrader5.TIMEFRAME_M1
+    bar = int(time()) - period.seconds - 1
+    constant = f"TIMEFRAME_{period.name}"
+    setattr(bridge.remote, constant, getattr(MetaTrader5, constant))
     bridge.remote.copy_rates_from_pos = Mock(
         return_value=(
-            {"time": bar - 60, "high": 2499, "low": 2498, "close": 2499},
+            *(
+                {
+                    "time": bar - i * period.seconds,
+                    "high": 2499,
+                    "low": 2498,
+                    "close": 2499,
+                }
+                for i in range(61, 0, -1)
+            ),
             {"time": bar, "high": 2501, "low": 2499, "close": 2500},
         )
     )
     args = ["strategy", "run", "--once", "--submit"]
+    args.extend(["--timeframe", period.name.lower()])
     if volume is not None:
         args.extend(["--volume", volume])
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
     assert "Demo execution" in result.output
+    assert period.name in result.output
+    assert (
+        bridge.remote.order_send.call_args.args[0]["comment"]
+        == f"fb-{period.name.lower()}-{bar}"
+    )
     assert "filled" in result.output
     bridge.remote.order_send.assert_called_once()
     if volume is not None:
         assert bridge.remote.order_send.call_args.args[0]["volume"] == float(volume)
 
 
-@pytest.mark.parametrize(
-    ("volume", "reason"),
-    [
-        ("0.001", "must be between"),
-        ("0.015", "must be a multiple"),
-        ("11", "must be between"),
-        ("1", "Risk or margin limit exceeded"),
-    ],
-)
-def test_strategy_rejects_requested_volume(
-    execution, service, tmp_path, volume, reason
-):
+@pytest.mark.parametrize("volume", ["0.001", "0.015", "11"])
+def test_strategy_cli_rejects_broker_volume_at_startup(execution, monkeypatch, volume):
+    bridge, settings, _ = execution
+    monkeypatch.setattr("bot.core.settings.get_settings", lambda: settings)
+    result = CliRunner().invoke(
+        main, ["strategy", "run", "--submit", "--volume", volume]
+    )
+    assert result.exit_code == 1, result.output
+    assert f"cannot accept {volume} lots" in result.output
+    assert "minimum 0.01" in result.output
+    assert "step 0.01" in result.output
+    bridge.remote.order_check.assert_not_called()
+    bridge.remote.order_send.assert_not_called()
+
+
+def test_strategy_rejects_requested_volume_over_budget(execution, service, tmp_path):
     bridge, settings, _ = execution
     engine = StrategyExecution(
-        service, settings, tmp_path / "journal", volume=Decimal(volume)
+        service, settings, tmp_path / "journal", volume=Decimal(1)
     )
-    assert reason in engine.execute(int(time()) - 61, [strategy_signal()])
+    assert "Risk or margin limit exceeded" in engine.execute(
+        int(time()) - 61, strategy_votes()
+    )
     bridge.remote.order_check.assert_not_called()
 
 

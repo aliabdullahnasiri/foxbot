@@ -204,6 +204,29 @@ def trend_pullback(bars: list[Bar]) -> int:
     return 0
 
 
+def directional_state(indicator: Indicator, upper: float, lower: float) -> Trigger:
+    def direction(bars: list[Bar]) -> int:
+        value = indicator(bars)
+        return int(value > upper) - int(value < lower)
+
+    return direction
+
+
+# Each family casts a separate directional vote at each M1 lookback.
+STATE_FAMILIES: tuple[tuple[str, Trigger], ...] = (
+    ("momentum", directional_state(momentum, 0, 0)),
+    ("regression-slope", directional_state(slope, 0, 0)),
+    ("price-wma", directional_state(wma_distance, 0, 0)),
+    ("channel-center", directional_state(channel_center, 0, 0)),
+    ("bollinger", directional_state(band_score, 0.5, -0.5)),
+    ("cci", directional_state(cci, 50, -50)),
+    ("cutler-rsi", directional_state(cutler_rsi, 55, 45)),
+    ("aroon", directional_state(aroon, 0, 0)),
+    ("vortex", directional_state(vortex, 0, 0)),
+    ("demarker", directional_state(demarker, 0.6, 0.4)),
+)
+
+
 # Length includes the extra candle needed to compare successive indicator values.
 TRIGGERS: tuple[tuple[str, int, Trigger], ...] = (
     ("price-sma-20", 21, cross(sma_distance)),
@@ -236,4 +259,9 @@ TRIGGERS: tuple[tuple[str, int, Trigger], ...] = (
     ("failed-channel-break-20", 21, failed_break),
     ("three-bar-reversal", 3, three_bar_reversal),
     ("sma-pullback-20", 21, trend_pullback),
+    *(
+        (f"{name}-state-{length}", length, trigger)
+        for name, trigger in STATE_FAMILIES
+        for length in (5, 10, 15, 30, 60)
+    ),
 )
