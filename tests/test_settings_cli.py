@@ -16,6 +16,28 @@ def test_settings_load_env_with_environment_precedence(tmp_path, monkeypatch):
     assert "secret" not in repr(settings)
 
 
+def test_strategy_ignore_abstains_is_opt_in(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STRATEGY_IGNORE_ABSTAINS", raising=False)
+    assert not Settings().STRATEGY_IGNORE_ABSTAINS
+    (tmp_path / ".env").write_text("STRATEGY_IGNORE_ABSTAINS=true\n")
+    assert Settings().STRATEGY_IGNORE_ABSTAINS
+
+
+def test_strategy_switches_use_environment_before_dotenv(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text(
+        "STRATEGY_BREAKOUT_1_ENABLED=false\nSTRATEGY_CHANNEL_20_ENABLED=false\n"
+    )
+    monkeypatch.delenv("STRATEGY_BREAKOUT_1_ENABLED", raising=False)
+    monkeypatch.setenv("STRATEGY_CHANNEL_20_ENABLED", "true")
+
+    names = {name for name, _, _ in Settings().strategy_rules}
+    assert "breakout-1" not in names
+    assert "channel-20" in names
+    assert "sma-cross-5-20" in names
+
+
 def test_settings_load_mt5_credentials_from_dotenv(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     for name in ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER"):
