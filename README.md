@@ -56,9 +56,37 @@ If a monitor loses terminal IPC during a read, it logs up to three recovery atte
 
 ## XAUUSD strategy monitor
 
-With the MT5 bridge running, use `uv run boot strategy run` to monitor all
-33 rules. The existing `bot` spelling works too. Add `--once` for a single
-snapshot. The Rich display refreshes in place for each newly closed one-minute candle.
+With the MT5 bridge running, use `uv run boot strategy run` to monitor the
+enabled rules. The existing `bot` spelling works too. Add `--once` for a single
+snapshot. By default FoxBot scans all 18 supported intraday timeframes. Each
+timeframe runs the enabled rules on its latest closed candle. A timeframe votes
+BUY or SELL when a majority of its enabled rules agree. The monitor shows those counts and
+each timeframe’s candle close. Unavailable timeframes abstain.
+
+Every rule has a switch in `.env.example`, such as
+`STRATEGY_BREAKOUT_1_ENABLED=true`. Set an individual switch to `false` in
+`.env` and restart FoxBot to exclude that rule from evaluation and voting.
+The default majority is calculated from the enabled rules.
+
+In all-timeframe demo execution, at least 10 of 18 timeframes must agree.
+Longer timeframe votes remain current until their next candle is due to close.
+A newly evaluated, qualifying candle on the winning side supplies the order
+levels and must meet the normal signal-age limit. Each scan can select one
+entry, preferring the latest close and then the shortest timeframe on a tie.
+The usual replacement, quote, risk, and broker checks apply.
+
+Set `STRATEGY_IGNORE_ABSTAINS=true` in `.env` to require strictly more than
+90% of active votes for BUY or SELL. The denominator is `BUY + SELL`. For
+example, 0 BUY, 37 SELL, and 46 abstentions gives SELL 100%. Exactly 90%
+and zero active votes produce no entry. In all-timeframe mode, this rule
+applies first to the strategies on each timeframe and then to the votes
+cast by those timeframes.
+
+Select a single intraday MT5 timeframe with
+`--timeframe` (or `-t`), for example `uv run bot strategy run -t M15 --once`.
+Use `uv run bot strategy run --help` for all supported intervals. The monitor
+evaluates newly closed candles on the selected timeframe. Each lookback counts
+consecutive candles of that duration. Gaps restart the affected rule’s warm-up.
 Candidates appear first with side, entry, stop, target and quote checks. Other
 rules are grouped by status. Redirected output and `--once` use static snapshots.
 
@@ -68,7 +96,7 @@ rules are grouped by status. Redirected output and `--once` use static snapshots
 | `channel-20` | Close above the highest high of the preceding 20 candles | Preceding candle’s low |
 | `sma-cross-5-20` | Five-close average crosses above the twenty-close average | Signal candle’s low |
 
-The 30 additional rules use the signal candle’s low for a BUY stop and its high
+The following 30 rules use the signal candle’s low for a BUY stop and its high
 for a SELL stop. Each threshold has a symmetric SELL trigger (for example, a
 BUY reentry above RSI 30 pairs with a SELL reentry below RSI 70). The indicator
 families include several from the [MT5 oscillator reference](https://www.metatrader5.com/en/terminal/help/indicators/oscillators).
@@ -106,13 +134,36 @@ families include several from the [MT5 oscillator reference](https://www.metatra
 | `three-bar-reversal` | The middle candle makes a lower low and lower close, then the last close breaks its high. |
 | `sma-pullback-20` | With a rising 20-bar SMA and previous close above it, the low dips below the SMA and the close recovers above it. |
 
+The remaining 50 strategies vote on the current indicator value at five
+lookbacks (5, 10, 15, 30, and 60 closed candles). Each indicator and
+lookback pair gets one vote per candle and may vote again while its condition
+holds. These variants share price history and their votes can be correlated.
+
+| Indicator | BUY condition | SELL condition |
+| --- | --- | --- |
+| Momentum | Last close above first close | Last close below first close |
+| Linear regression slope of closes | Positive slope | Negative slope |
+| Weighted moving average | Close above average | Close below average |
+| High-low channel midpoint | Close above midpoint | Close below midpoint |
+| Bollinger z-score | Above 0.5 | Below −0.5 |
+| Commodity Channel Index | Above 50 | Below −50 |
+| Cutler RSI | Above 55 | Below 45 |
+| Aroon | Window high more recent than window low | Window low more recent than window high |
+| Vortex | Positive line above negative line | Negative line above positive line |
+| DeMarker | Above 0.6 | Below 0.4 |
+
+The 50 rules use the signal candle’s low for a BUY stop and its high for a
+SELL stop. Values on a threshold or between thresholds abstain.
+
 Each rule uses the signal close as its reference entry and a target one stop
 distance away. Simultaneous candidates share a fresh MT5 quote and receive
 independent spread, deviation, and stop/target checks. The default is dry run.
 
 ### Execute strategy signals on demo
 
-Run `uv run bot strategy run --submit` to submit eligible market orders. Set
+Run `uv run bot strategy run --submit` to submit eligible market orders.
+For example, `uv run bot strategy run -t M5 --submit --volume 0.01` requests
+0.01 lots on eligible five-minute signals. Set
 `ENABLE_TRADING=true` and configure `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER`,
 and `MT5_SYMBOL` for your demo account. Set `MT5_SLIPPAGE_ALLOWANCE` to the
 per-fill price allowance and `MT5_ROUND_TRIP_COST_PER_LOT` to the estimated
@@ -120,12 +171,23 @@ fees per lot in account currency. The engine sizes from equity and MT5’s loss
 estimate, including those costs, up to `RISK_PERCENT` (maximum 0.5%).
 
 Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
-lots per order. FoxBot skips a signal if the requested size violates the
-broker's lot limits or step, or exceeds the risk or margin limit.
+lots per order. FoxBot checks the broker’s minimum, maximum, and lot step at startup
+and reports them if the requested size is invalid. It rechecks the size, risk,
+and margin for each candidate order.
 
-Opposing signals skip the candle. For same-direction signals, rules are considered
-in registry order. At most one order can be sent per candle and the symbol must
-be flat with no pending orders. Each order includes the selected signal’s stop
+With the default voting method, at least 26 of the 50 rules enabled in
+`.env.example` must agree on the same closed candle. Enabled rules that are
+inactive, warming up, or have invalid candles count as abstentions.
+A minority voting the opposite way does
+not veto the majority. FoxBot considers only majority-side candidates in
+registry order. On each new qualifying candle, demo submission checks the
+proposed entry, closes previous strategy positions on the symbol, then
+rechecks the market and account before opening one new position. This also
+applies to consecutive signals in the same direction. Each close uses its
+position ticket. FoxBot verifies ownership against opening deals and its
+strategy journal. An unmanaged position or pending order blocks replacement.
+Closing and reopening are separate broker operations. If entry checks fail
+after closing, the symbol can remain flat. Each order includes the selected signal’s stop
 and target. The panel reports the execution result or the reason for skipping.
 
 Submission attempts are recorded in `~/.foxbot/strategy.sqlite3` before sending.
@@ -136,7 +198,7 @@ Keep the journal across runs.
 
 ### Observed target-before-stop rate
 
-A one-off comparison of all 33 rules used 20,000 closed XAUUSD.m M1 bars from the connected
+A one-off comparison of the original 33 rules used 20,000 closed XAUUSD.m M1 bars from the connected
 terminal, November 9–30, 2026. Parameters were fixed for both chronological
 halves (10,000 bars each). A win means the simulated position reached its target
 before its stop.
@@ -184,3 +246,15 @@ target touches counted as losses. Positions unresolved at a gap or the end of
 a sample were excluded. The
 simulation excluded commissions, slippage and execution latency. These rates
 measure the specified exits over this sample, rather than net returns.
+
+The 50-rule configuration in `.env.example` uses the same M1 sample and
+simulation for all 83 rules. For each rule, the ranking used the lower of the
+two chronological halves’ Wilson lower bounds for target-before-stop rate.
+Within each one-percentage-point band, the ranking favored indicator families
+covered in TradingView Technical Ratings or the MT5 oscillator reference, then
+used the unrounded score and resolved trade count. The sources document
+indicator families. Comparable trader review counts for these exact FoxBot
+rules are unavailable. The selection is based on M1 historical data, with
+forward and other-timeframe performance still unverified.
+[TradingView Technical Ratings](https://www.tradingview.com/support/solutions/43000614331-technical-ratings/)
+· [MetaTrader 5 Oscillators](https://www.metatrader5.com/en/terminal/help/indicators/oscillators)
