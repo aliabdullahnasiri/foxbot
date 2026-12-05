@@ -37,7 +37,7 @@ Set `MT5_QUOTE_UTC_OFFSET_MINUTES` to the broker timestamp's offset from UTC in 
 
 Set `STRATEGY_IGNORE_ABSTAINS=true` to qualify strategy entries only when BUY or SELL has more than 90% of the active votes. The strategy monitor and demo submission both use this threshold. See the strategy monitor options in the [README](../README.md).
 
-The [example environment file](../.env.example) lists all 83 strategy switches and enables 50. Set a switch such as `STRATEGY_BREAKOUT_1_ENABLED=false` to exclude that strategy from voting. An omitted switch defaults to `true`.
+The [example environment file](../.env.example) lists all 84 strategy switches and enables 50. Set a switch such as `STRATEGY_BREAKOUT_1_ENABLED=false` to exclude that strategy from voting. An omitted switch defaults to `true`, except the opt-in Fibonacci retracement rule.
 
 The dashboard's **Rules** page lets you review switches and save changes to
 `.env.strategy-rules.json` beside `.env`. Use the same working directory for
