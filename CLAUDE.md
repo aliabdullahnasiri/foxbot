@@ -5,7 +5,7 @@ Manual MT5 orders use an operator-supplied lot size on the connected terminal ac
 You are implementing **FoxBot**, not the older full ForexBot platform. Read `PROJECT_CONTEXT.md`, `docs/REQUIREMENTS.md`, `docs/SAFETY.md`, and `tasks/NEXT.md` first. `AGENTS.md` contains shared repository rules; follow them too.
 
 ## Principles
-- One Python process, one Telegram channel, one Windows MT5 terminal, local Ollama, no web app.
+- One Python process, one Telegram channel, one Windows MT5 terminal, local Ollama, and a read-only local analytics workspace.
 - Simple functions and few files over abstract factories and premature extensibility.
 - Telethon for new-message listening; Ollama HTTP JSON extraction; deterministic verification; MT5 order checks and risk sizing.
 - Keep `ENABLE_TRADING=false` unless the operator changes it explicitly.
