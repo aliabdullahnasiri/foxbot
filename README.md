@@ -196,6 +196,30 @@ checks deal history for the matching order comment on subsequent signals. If
 it cannot confirm the outcome, inspect the broker history before restarting.
 Keep the journal across runs.
 
+### Fibonacci retracement
+
+The `fibonacci-retracement-32` rule is off by default. Enable it in
+**Rules** at `/analytics/#rules` and restart the monitor, or set
+`STRATEGY_FIBONACCI_RETRACEMENT_32_ENABLED=true`.
+
+The rule finds the latest swing between opposite confirmed pivots in 32
+closed candles. A pivot must exceed its two neighbors on each side. It
+looks for the previous close in the 50–61.8% retracement zone, then enters
+at the next close if price crosses back through 50% in the swing direction.
+It places the stop at the 78.6% retracement and the target at the 127.2%
+extension. It skips broken swings and candidates with less than 1.5:1
+reward to risk at the signal close. SELL uses the same rules on a falling
+swing.
+
+To preview the rule without saving changes or submitting an order, run:
+
+```sh
+STRATEGY_FIBONACCI_RETRACEMENT_32_ENABLED=true uv run bot strategy run -t M15 --once
+```
+
+When enabled, it contributes one vote under the existing strategy execution
+checks. The historical study below predates the Fibonacci rule.
+
 ### Observed target-before-stop rate
 
 A one-off comparison of the original 33 rules used 20,000 closed XAUUSD.m M1 bars from the connected
