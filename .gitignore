@@ -38,3 +38,7 @@ dist/
 .prowl/setup-applies.json
 .prowl-setup.lock
 # /prowl-agent: derived state
+
+# Analytics frontend dependencies and local design checks
+node_modules/
+.taste-skill/
