@@ -7,6 +7,7 @@ from click.testing import CliRunner
 
 from bot.core.cli import main
 from bot.services.strategy import (
+    FIBONACCI_RULE,
     RULES,
     Breakout,
     evaluate,
@@ -106,8 +107,64 @@ def test_rule_warms_up_and_can_generate_both_sides(name, length, rule, varied_ba
 
 
 def test_rules_ignore_flat_market_and_incomplete_candle():
-    assert len({name for name, _, _ in RULES}) == 83
+    assert len({name for name, _, _ in RULES}) == len(RULES) == 84
     bars = tuple((i * 60, 100, 100, 100) for i in range(61))
     result = evaluate_all((*bars, (3660, 110, 99, 109)), 3660, -1)
     assert result is not None
     assert all(d.status == "no signal" for d in result[1])
+
+
+@pytest.fixture
+def fib_candles():
+    bars = [(i * 60, 145.0, 135.0, 140.0) for i in range(33)]
+    bars[9] = (540, 135.0, 100.0, 125.0)
+    bars[26:] = [
+        (1560, 200.0, 172.0, 186.0),
+        (1620, 193.0, 171.0, 180.0),
+        (1680, 184.0, 161.0, 170.0),
+        (1740, 173.0, 151.0, 158.0),
+        (1800, 163.0, 145.0, 150.0),
+        (1860, 154.0, 139.0, 144.0),
+        (1920, 155.0, 141.0, 151.0),
+    ]
+    return tuple(bars)
+
+
+@pytest.mark.parametrize(
+    ("side", "entry", "stop", "target"),
+    [("buy", "151", "121.4", "227.2"), ("sell", "249", "278.6", "172.8")],
+)
+def test_fibonacci_uses_confirmed_swings_and_fibonacci_levels(
+    fib_candles, side, entry, stop, target
+):
+    if side == "sell":
+        fib_candles = tuple(
+            (stamp, 400 - high_low, 400 - low_high, 400 - close)
+            for stamp, low_high, high_low, close in fib_candles
+        )
+    rules = tuple(rule for rule in RULES if rule[0] == FIBONACCI_RULE)
+    current = evaluate_all(fib_candles, 1980, -1, rules=rules)
+    assert current
+    assert current[1][0].signal == Breakout(
+        side, Decimal(entry), Decimal(stop), Decimal(target)
+    )
+    open_candle = evaluate_all(fib_candles, 1979, -1, rules=rules)
+    assert open_candle
+    assert open_candle[1][0].status == "waiting for consecutive bars"
+
+
+@pytest.mark.parametrize(
+    ("index", "values"),
+    [
+        (31, (154, 125, 132)),  # previous close beyond the zone
+        (31, (154, 120, 144)),  # earlier breach of the stop
+        (32, (155, 140, 149)),  # no midpoint reclaim
+        (32, (193, 140, 190)),  # recovery leaves insufficient reward
+        (25, (200, 135, 140)),  # tied high cannot confirm the swing
+    ],
+)
+def test_fibonacci_abstains_when_structure_or_reward_fails(fib_candles, index, values):
+    bars = list(fib_candles)
+    bars[index] = (bars[index][0], *values)
+    rule = next(rule for rule in RULES if rule[0] == FIBONACCI_RULE)
+    assert rule[2](bars) is None

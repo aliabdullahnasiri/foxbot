@@ -71,6 +71,92 @@ def candle_rule(trigger: Trigger) -> Callable[[list[Bar]], Breakout | None]:
     return evaluate_window
 
 
+FIBONACCI_RULE = "fibonacci-retracement-32"
+FIBONACCI_LOOKBACK = 32
+FIBONACCI_PIVOT_RADIUS = 2
+FIBONACCI_ZONE_START = Decimal("0.5")
+FIBONACCI_ZONE_END = Decimal("0.618")
+FIBONACCI_STOP = Decimal("0.786")
+FIBONACCI_EXTENSION = Decimal("0.272")
+FIBONACCI_MIN_REWARD = Decimal("1.5")
+
+
+def _swing_pivots(
+    candles: list[tuple[Decimal, Decimal, Decimal]],
+) -> list[tuple[int, Literal["high", "low"], Decimal]]:
+    """Find strict pivots with two confirmed candles on each side."""
+    radius = FIBONACCI_PIVOT_RADIUS
+    pivots = []
+    for index in range(radius, len(candles) - radius):
+        high, low, _ = candles[index]
+        adjacent = (
+            candles[index - radius : index] + candles[index + 1 : index + radius + 1]
+        )
+        high_pivot = all(high > candle[0] for candle in adjacent)
+        low_pivot = all(low < candle[1] for candle in adjacent)
+        if high_pivot != low_pivot:
+            if high_pivot:
+                pivots.append((index, "high", high))
+            else:
+                pivots.append((index, "low", low))
+    return pivots
+
+
+def fibonacci_retracement(bars: list[Bar]) -> Breakout | None:
+    """Trade a confirmed recovery from the 50%-61.8% zone of the latest swing."""
+    candles = [
+        (Decimal(str(high)), Decimal(str(low)), Decimal(str(close)))
+        for _, high, low, close in bars
+    ]
+    pivots = _swing_pivots(candles[:-1])
+    if not pivots:
+        return None
+    end_index, end_kind, end = pivots[-1]
+    origin = next(
+        (price for _, kind, price in reversed(pivots[:-1]) if kind != end_kind), None
+    )
+    if origin is None:
+        return None
+
+    rising = end_kind == "high"
+    direction = 1 if rising else -1
+    distance = (end - origin) * direction
+    if distance <= 0:
+        return None
+    midpoint = end - direction * distance * FIBONACCI_ZONE_START
+    deep_edge = end - direction * distance * FIBONACCI_ZONE_END
+    stop = end - direction * distance * FIBONACCI_STOP
+    target = end + direction * distance * FIBONACCI_EXTENSION
+    previous, entry = candles[-2][2], candles[-1][2]
+    # Use signed comparisons so rising and falling swings use the same rules.
+    if not (
+        (previous - deep_edge) * direction >= 0
+        and (midpoint - previous) * direction >= 0
+        and (entry - midpoint) * direction > 0
+        and (end - entry) * direction > 0
+    ):
+        return None
+
+    pullback = candles[end_index + 1 :]
+    adverse_index = 1 if rising else 0
+    favorable_index = 0 if rising else 1
+    invalidated = any(
+        (candle[adverse_index] - stop) * direction <= 0 for candle in pullback
+    )
+    overshot = any(
+        (candle[favorable_index] - end) * direction > 0 for candle in pullback[:-1]
+    )
+    risk = abs(entry - stop)
+    if (
+        invalidated
+        or overshot
+        or target <= 0
+        or abs(target - entry) < risk * FIBONACCI_MIN_REWARD
+    ):
+        return None
+    return Breakout("buy" if rising else "sell", entry, stop, target)
+
+
 type Rule = tuple[str, int, Callable[[list[Bar]], Breakout | None]]
 
 RULES: tuple[Rule, ...] = (
@@ -78,6 +164,7 @@ RULES: tuple[Rule, ...] = (
     ("channel-20", SLOW + 1, range_breakout),
     ("sma-cross-5-20", SLOW + 1, sma_cross),
     *((name, length, candle_rule(trigger)) for name, length, trigger in TRIGGERS),
+    (FIBONACCI_RULE, FIBONACCI_LOOKBACK + 1, fibonacci_retracement),
 )
 ACTIVE_VOTE_THRESHOLD = 90
 HISTORY_COUNT = max(length for _, length, _ in RULES) + 1

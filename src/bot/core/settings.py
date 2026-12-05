@@ -11,7 +11,7 @@ from pydantic_settings import (
 )
 
 from bot.core.strategy_preferences import read_strategy_preferences
-from bot.services.strategy import RULES, Rule
+from bot.services.strategy import FIBONACCI_RULE, RULES, Rule
 
 
 def strategy_env_key(name: str) -> str:
@@ -95,9 +95,13 @@ class Settings(BaseSettings):
             file_secret_settings,
         )
 
+    def rule_enabled(self, name: str) -> bool:
+        """Use an explicit switch when set. Fibonacci is opt-in."""
+        return self.strategy_enabled.get(name, name != FIBONACCI_RULE)
+
     @property
     def strategy_rules(self) -> tuple[Rule, ...]:
-        return tuple(rule for rule in RULES if self.strategy_enabled.get(rule[0], True))
+        return tuple(rule for rule in RULES if self.rule_enabled(rule[0]))
 
     @property
     def mt5_quote_utc_offset_seconds(self) -> int:

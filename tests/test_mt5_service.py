@@ -21,7 +21,7 @@ from bot.services.mt5 import (
     MT5Service,
     MT5ServiceError,
 )
-from bot.services.strategy import RULES, Breakout, Decision
+from bot.services.strategy import FIBONACCI_RULE, RULES, Breakout, Decision
 from bot.services.strategy_execution import StrategyExecution, open_journal
 from bot.services.timeframe import Timeframe
 
@@ -763,7 +763,9 @@ def strategy_votes(
 ) -> list[Decision]:
     opposite = "sell" if side == "buy" else "buy"
     decisions = []
-    for i, (name, _, _) in enumerate(RULES):
+    for i, (name, _, _) in enumerate(
+        rule for rule in RULES if rule[0] != FIBONACCI_RULE
+    ):
         direction = side if i < votes else opposite
         stop, target = (2498, 2504) if direction == "buy" else (2504, 2498)
         decisions.append(

@@ -69,7 +69,7 @@ def _rules_response() -> RulesResponse:
         data=[
             RuleData(
                 name=name,
-                enabled=settings.strategy_enabled.get(name, True),
+                enabled=settings.rule_enabled(name),
                 locked=name in locked,
             )
             for name, _, _ in RULES
