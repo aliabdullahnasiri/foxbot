@@ -4,6 +4,7 @@ from httpx import ASGITransport, AsyncClient
 
 from bot import main
 from bot.core.settings import get_settings
+from bot.services.strategy import FIBONACCI_RULE
 
 
 @pytest_asyncio.fixture
@@ -65,3 +66,20 @@ async def test_protect_rule_switches_and_preserve_shell_precedence(
     }
     assert (await client.patch(path, json=payload)).status_code == 409
     assert not (tmp_path / ".env.strategy-rules.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_fibonacci_rule_is_listed_and_opt_in(client, monkeypatch):
+    monkeypatch.delenv("STRATEGY_FIBONACCI_RETRACEMENT_32_ENABLED", raising=False)
+    response = await client.get("/api/strategy-rules")
+    assert response.status_code == 200
+    fibonacci = next(
+        rule for rule in response.json()["data"] if rule["name"] == FIBONACCI_RULE
+    )
+    assert fibonacci == {"name": FIBONACCI_RULE, "enabled": False, "locked": False}
+
+    saved = await client.patch(
+        "/api/strategy-rules", json={"changes": {FIBONACCI_RULE: True}}
+    )
+    assert saved.status_code == 200
+    assert FIBONACCI_RULE in {name for name, _, _ in get_settings().strategy_rules}
