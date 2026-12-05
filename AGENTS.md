@@ -10,7 +10,7 @@ Read `PROJECT_CONTEXT.md`, `docs/REQUIREMENTS.md`, `docs/SAFETY.md`, and `tasks/
 3. Use Python 3.12, `uv`, type hints, simple modules, and clear errors.
 4. Prefer `async` for Telethon and Ollama; isolate synchronous MT5 calls behind a small adapter so they do not block the event loop.
 5. No runtime OpenAI SDK or paid AI integration; Ollama uses native HTTP with `httpx`.
-6. Do not introduce a database server, ORM, frontend, Docker, or unnecessary architectural layers.
+6. The local React analytics workspace is supported. Do not introduce a database server, ORM, Docker, or unnecessary architectural layers.
 7. Never commit `.env`, session files, MT5 credentials, trade records, secrets.
 8. Check all LLM-extracted fields against the message. LLM output is untrusted.
 9. Default to dry run and demo mode. Real MT5 orders require the manual execution command, explicitly selected real mode, and separate opt-in. Never remove hard risk limits to make an order pass.
