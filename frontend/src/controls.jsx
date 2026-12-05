@@ -4,19 +4,22 @@ import { Button, Input, Label, SearchField } from "react-aria-components";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { flexRender } from "@tanstack/react-table";
 
-export function RuleSearch({ value, onChange }) {
+export function RuleSearch({
+  value,
+  onChange,
+  label = "Search rules",
+  placeholder = "Name or indicator",
+  clearLabel = "Clear rule search",
+}) {
   return (
-    <SearchField
-      className="ruleSearch"
-      value={value}
-      onChange={onChange}
-      aria-label="Search rules"
-    >
-      <Label className="fieldLabel">Search rules</Label>
+    <SearchField className="ruleSearch" value={value} onChange={onChange}>
       <div className="searchBox">
         <Search size={16} aria-hidden="true" />
-        <Input placeholder="Name or indicator" />
-        <Button className="clearField" aria-label="Clear rule search">
+        <div className="searchValue">
+          <Label className="fieldLabel">{label}</Label>
+          <Input placeholder={placeholder} />
+        </div>
+        <Button className="clearField" aria-label={clearLabel}>
           <X size={14} />
         </Button>
       </div>
@@ -24,15 +27,27 @@ export function RuleSearch({ value, onChange }) {
   );
 }
 
-export function Dropdown({ label, value, onChange, options, tone = "light" }) {
+export function Dropdown({
+  label,
+  caption = label,
+  value,
+  onChange,
+  options,
+  tone = "light",
+}) {
   return (
     <Select.Root value={value} onValueChange={onChange}>
       <Select.Trigger
-        className="dropdownTrigger"
+        className="dropdownTrigger floatingSelectTrigger"
         data-tone={tone}
         aria-label={label}
       >
-        <Select.Value />
+        <span className="floatingSelectText">
+          <span className="floatingSelectLabel" aria-hidden="true">
+            {caption}
+          </span>
+          <Select.Value />
+        </span>
         <Select.Icon asChild>
           <ChevronDown size={15} />
         </Select.Icon>
