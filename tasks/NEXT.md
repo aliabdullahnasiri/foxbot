@@ -124,3 +124,50 @@ reports load, with a 650 ms minimum presentation time for successful requests.
 
 Research includes a win/loss chart covering the published rates in either study half
 and lists the remaining registered strategies with unavailable results.
+
+Filled orders now reports broker deal history and execution totals for the
+configured account and symbol. Verify broker history against the operator terminal.
+
+The filled-orders layout wraps large totals and displays fills as a vertical
+list on narrower screens. Expand a fill to read tickets and cost details.
+
+Filled orders serializes terminal history reads and retries one transient IPC
+failure. Account mismatches show a separate message with recovery steps.
+
+Filled orders displays profit directly in each row and rounds summary volume
+and monetary amounts to two decimal places for display.
+
+Fill history supports order and deal ticket search, combined side, execution
+type and profit filters, six sort options, and configurable page sizes.
+
+Filled orders groups advanced filters in a dialog with Apply and Cancel.
+Workspace navigation, dropdowns and the filter dialog use reduced-motion-aware transitions.
+
+Fill history uses a compact toolbar and floating search labels with a tinted
+focus state. Controls wrap on narrow screens.
+
+Select controls display floating captions above selected values, using the
+same tinted focus treatment as search inputs.
+
+Filled orders links verified broker deals to the strategy journal and charts
+attributed orders and net results by rule.
+
+MUI X Charts renders the research comparisons, strategy win/loss rates and
+filled-order attribution charts.
+
+Filled orders charts show the ten most active linked strategy rules without
+internal scrollbars, plus daily fills, cumulative net, and closing deal outcomes.
+
+The Research win/loss chart displays ten ranked strategies per page without
+an internal scrollbar. All published rates remain available through paging.
+
+Research pairs the ranked win/loss chart with a sample comparison and a
+selected-rule donut. Rule details in the separate comparison panel open
+directly from chart bars.
+
+Research, Journal and Filled orders have layout-matched loading placeholders.
+The loading bar stays at the viewport edge and refreshes retain the current
+report when the selected page and filters are unchanged.
+
+The local Rules page stages and saves individual strategy switches for the
+next monitor launch. Shell-defined rule switches remain locked.
