@@ -16,7 +16,7 @@ Build **FoxBot**, a minimal Python 3.12 application that listens to exactly one 
 - Standard-library logging; tests with mocked integrations.
 
 ## Explicit Non-goals
-The local analytics dashboard is read-only. No PostgreSQL, SQLAlchemy, Docker, paid AI APIs, backtesting, pending orders, multi-account trading, multi-channel ingestion, TP2/TP3 management, auto-trading edited messages, automated real-account trading, or automatic strategy optimization.
+The local dashboard reads analytics and can save strategy rule preferences for the next monitor start. No PostgreSQL, SQLAlchemy, Docker, paid AI APIs, backtesting, pending orders, multi-account trading, multi-channel ingestion, TP2/TP3 management, auto-trading edited messages, automated real-account trading, or automatic strategy optimization.
 
 The Telegram monitor is a registered Celery task and can run in the foreground without a broker. Queue workers use an explicitly configured broker.
 
