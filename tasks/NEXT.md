@@ -171,3 +171,7 @@ report when the selected page and filters are unchanged.
 
 The local Rules page stages and saves individual strategy switches for the
 next monitor launch. Shell-defined rule switches remain locked.
+
+The opt-in Fibonacci retracement rule uses confirmed swings, a 50–61.8%
+pullback, a 78.6% stop and a 127.2% extension target. Historical performance
+and broker execution validation remain open.
