@@ -258,3 +258,33 @@ rules are unavailable. The selection is based on M1 historical data, with
 forward and other-timeframe performance still unverified.
 [TradingView Technical Ratings](https://www.tradingview.com/support/solutions/43000614331-technical-ratings/)
 · [MetaTrader 5 Oscillators](https://www.metatrader5.com/en/terminal/help/indicators/oscillators)
+
+### Analytics workspace
+
+From the repository root, build the React frontend and start FastAPI.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+uv run uvicorn bot:main --factory --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000/analytics/. For frontend development, run
+`npm --prefix frontend run dev` alongside FastAPI and open the Vite URL
+under `/analytics/`. The development server proxies API calls to port 8000.
+
+Research compares the 33 rules in the published November M1 study above.
+Select a sample half to re-rank the chart, select a rule to inspect both
+rates, search or sort the breakdown, or export the full study as CSV.
+Resolved simulations count rule outcomes separately, including rules evaluated
+on overlapping candles.
+
+The execution journal reads `~/.foxbot/strategy.sqlite3` in read-only mode,
+filtered by the configured MT5 server, login and symbol. Candle times use the
+configured broker UTC offset. Counts describe stored attempt states, not
+realized returns or current positions. Dry runs and manual orders have no
+entries in this journal. Older journals without a timeframe are displayed as M1.
+
+The local API exposes `GET /api/analytics/research` and
+`GET /api/analytics/journal?limit=25&offset=0`. The dashboard is intended for
+the local operator and has no authentication. Keep the server on loopback.
