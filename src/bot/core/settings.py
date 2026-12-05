@@ -10,6 +10,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from bot.core.strategy_preferences import read_strategy_preferences
 from bot.services.strategy import RULES, Rule
 
 
@@ -74,12 +75,15 @@ class Settings(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         env_source = cast("EnvSettingsSource", env_settings)
         dotenv_vars = cast("EnvSettingsSource", dotenv_settings).env_vars
+        overrides = read_strategy_preferences()
         flags = {}
         for name, _, _ in RULES:
             key = strategy_env_key(name)
             if not env_source.case_sensitive:
                 key = key.lower()
-            value = env_source.env_vars.get(key, dotenv_vars.get(key))
+            value = env_source.env_vars.get(
+                key, overrides.get(name, dotenv_vars.get(key))
+            )
             if value is not None:
                 flags[name] = value
         strategy_flags = InitSettingsSource(settings_cls, {"strategy_enabled": flags})
