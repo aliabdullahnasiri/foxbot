@@ -39,6 +39,13 @@ Set `STRATEGY_IGNORE_ABSTAINS=true` to qualify strategy entries only when BUY or
 
 The [example environment file](../.env.example) lists all 83 strategy switches and enables 50. Set a switch such as `STRATEGY_BREAKOUT_1_ENABLED=false` to exclude that strategy from voting. An omitted switch defaults to `true`.
 
+The dashboard's **Rules** page lets you review switches and save changes to
+`.env.strategy-rules.json` beside `.env`. Use the same working directory for
+the dashboard and strategy monitor. Shell environment switches take precedence
+and appear locked in the dashboard. Dashboard preferences take precedence over
+switches in `.env`. Restart the strategy monitor after saving so the next run
+loads the new switches.
+
 These price limits are **example configuration values**, not proven broker-safe settings; verify them against the current symbol and volatility. Convert numeric values using `Decimal` when performing risk calculations.
 
 ## Setup
