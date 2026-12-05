@@ -288,3 +288,17 @@ entries in this journal. Older journals without a timeframe are displayed as M1.
 The local API exposes `GET /api/analytics/research` and
 `GET /api/analytics/journal?limit=25&offset=0`. The dashboard is intended for
 the local operator and has no authentication. Keep the server on loopback.
+
+**Filled orders** reads buy and sell executions directly from MT5 for the
+configured login, server and symbol. It includes all order sources on that
+symbol. Select a rolling 7-, 30- or 90-day window and refresh on demand.
+Each row represents one broker deal, so partial fills can share an order ticket.
+Net deal result sums profit, commission, swap and fees posted on those deals
+in the account currency. Separate balance postings and open-position estimates
+are outside this total. The terminal must already be on the configured account.
+
+The Filled orders page links broker fills to the strategy rule recorded in the
+local journal. The strategy card charts attributed orders and net deal results
+for the selected date range. It can link exits when the opening order is
+visible in the period and the position has a single verified strategy entry.
+Fills without a verified link appear as unattributed.
