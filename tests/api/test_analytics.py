@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from unittest.mock import MagicMock
 
 import pytest
 import pytest_asyncio
@@ -9,6 +10,7 @@ from bot import main
 from bot.api.routers.analytics import journal_path
 from bot.core.settings import get_settings
 from bot.services.analytics import AnalyticsService
+from bot.services.mt5 import MT5IPCError
 from bot.services.strategy import RULES
 
 
@@ -98,3 +100,148 @@ def test_journal_scope_paging_and_legacy(tmp_path, settings, legacy):
     assert path.read_bytes() == before
     settings.MT5_LOGIN = None
     assert AnalyticsService.journal(path, settings, 1, 0).source == "unconfigured"
+
+
+@pytest.mark.asyncio
+async def test_fills_report_filters_and_aggregates_partial_fills(
+    client, monkeypatch, tmp_path
+):
+    path = tmp_path / "journal.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TABLE attempts(server, login, symbol, deal, magic, strategy, timeframe, bar, status)"
+        )
+        db.executemany(
+            "INSERT INTO attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    "test-server",
+                    123,
+                    "XAUUSD",
+                    100,
+                    200,
+                    "breakout-1",
+                    "M1",
+                    7140,
+                    "partial",
+                ),
+                (
+                    "test-server",
+                    124,
+                    "XAUUSD",
+                    104,
+                    200,
+                    "channel-20",
+                    "M1",
+                    7140,
+                    "filled",
+                ),
+            ],
+        )
+    before = path.read_bytes()
+
+    factory = MagicMock()
+    terminal = factory.return_value.__enter__.return_value
+    terminal.account.return_value = {
+        "login": 123,
+        "server": "test-server",
+        "currency": "USD",
+    }
+    deal = {
+        "ticket": 100,
+        "order": 99,
+        "position_id": 99,
+        "magic": 200,
+        "symbol": "XAUUSD",
+        "type": 0,
+        "entry": 0,
+        "volume": 0.1,
+        "price": 2030.25,
+        "time": 7200,
+        "profit": 0,
+        "commission": -0.2,
+        "swap": 0,
+        "fee": 0,
+    }
+    terminal.deals_between.return_value = [
+        deal,
+        {**deal, "ticket": 101, "volume": 0.2},
+        {
+            **deal,
+            "ticket": 102,
+            "order": 103,
+            "type": 1,
+            "entry": 1,
+            "profit": 10,
+            "swap": -1,
+            "fee": -0.1,
+        },
+        {**deal, "type": 2},
+        {**deal, "symbol": "EURUSD"},
+    ]
+    monkeypatch.setattr("bot.services.fills.MT5Service", factory)
+    response = await client.get("/api/analytics/fills", params={"days": 7})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["orders"] == 2
+    assert data["total_lots"] == "0.4"
+    assert data["net"] == "8.3"
+    assert [row["ticket"] for row in data["fills"]] == ["102", "101", "100"]
+    assert data["fills"][0]["side"] == "Sell"
+    assert data["fills"][0]["phase"] == "Exit"
+    assert data["fills"][0]["time"] == "1970-01-01T01:00:00Z"
+    assert {row["strategy"] for row in data["fills"]} == {"breakout-1"}
+    assert data["strategies"] == [
+        {"rule": "breakout-1", "orders": 2, "fills": 3, "net": "8.3"}
+    ]
+    assert path.read_bytes() == before
+
+    terminal.deals_between.return_value.append(
+        {**deal, "ticket": 104, "order": 104, "volume": 0.1}
+    )
+    mixed = (await client.get("/api/analytics/fills", params={"days": 7})).json()[
+        "data"
+    ]
+    by_ticket = {fill["ticket"]: fill["strategy"] for fill in mixed["fills"]}
+    assert by_ticket == {
+        "100": "breakout-1",
+        "101": "breakout-1",
+        "102": None,
+        "104": None,
+    }
+
+    start, end = terminal.deals_between.call_args.args
+    assert end - start == 7 * 86400
+
+
+@pytest.mark.asyncio
+async def test_fill_history_rejects_other_accounts_and_invalid_window(
+    client, monkeypatch
+):
+
+    factory = MagicMock()
+    terminal = factory.return_value.__enter__.return_value
+    terminal.account.return_value = {"login": 124, "server": "test-server"}
+    monkeypatch.setattr("bot.services.fills.MT5Service", factory)
+    assert (await client.get("/api/analytics/fills?days=91")).status_code == 422
+    assert (await client.get("/api/analytics/fills")).status_code == 409
+    terminal.deals_between.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_fill_history_retries_one_ipc_failure(client, monkeypatch):
+    factory = MagicMock()
+    terminal = factory.return_value.__enter__.return_value
+    terminal.account.return_value = {
+        "login": 123,
+        "server": "test-server",
+        "currency": "USD",
+    }
+    terminal.deals_between.side_effect = [MT5IPCError("lost bridge"), []]
+    monkeypatch.setattr("bot.services.fills.MT5Service", factory)
+
+    response = await client.get("/api/analytics/fills")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["fills"] == []
+    assert factory.call_count == 2
