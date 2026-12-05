@@ -106,3 +106,21 @@ The timeframe scanner and demo entry rechecks pass Ruff with `--select ALL`. Pyr
 All 83 strategies have individual environment switches. Disabled rules are excluded from evaluation and the strategy vote denominator.
 
 The local and example configurations enable 50 strategies selected using the existing XAUUSD M1 sample and published indicator coverage. Forward and other-timeframe validation remain open.
+
+The local FastAPI and React analytics workspace is available at /analytics/.
+It covers the published M1 comparison and read-only strategy attempt history.
+
+Research now shows both sample rates by rule name. Journal statuses and
+small-screen tables have been refined for operator review.
+
+Analytics uses Radix Select for its dropdowns and TanStack Table for the rule
+breakdown and execution journal. The rule breakdown pages through ten rows at a time.
+
+The analytics workspace now uses an accessible search field, labeled sorting controls
+and a selected-rule panel with second-half outcomes and expandable study methodology.
+
+Research and Journal now show responsive skeletons and a loading bar while
+reports load, with a 650 ms minimum presentation time for successful requests.
+
+Research includes a win/loss chart covering the published rates in either study half
+and lists the remaining registered strategies with unavailable results.
