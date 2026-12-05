@@ -38,3 +38,5 @@ Manual stop management now trails one level behind each intermediate TP, startin
 - [x] Add an opt-in strategy vote threshold of more than 90% of BUY and SELL votes.
 
 - [x] Expose an environment switch for each strategy and exclude disabled rules from voting.
+
+- [x] Build the local strategy research and execution journal dashboard in the FoxBot repository.
