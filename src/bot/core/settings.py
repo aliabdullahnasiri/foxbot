@@ -10,7 +10,11 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from bot.core.strategy_preferences import read_strategy_preferences
+from bot.core.strategy_preferences import (
+    LimitValue,
+    read_limits,
+    read_strategy_preferences,
+)
 from bot.services.strategy import FIBONACCI_RULE, RULES, Rule
 
 
@@ -49,6 +53,8 @@ class Settings(BaseSettings):
     MT5_QUOTE_UTC_OFFSET_MINUTES: int = Field(default=0, ge=-840, le=840)
 
     # Trading limits and execution
+    MAX_PROFIT: LimitValue = None
+    MAX_LOSS: LimitValue = None
     RISK_PERCENT: Decimal = Field(default=Decimal("0.5"), gt=0, le=Decimal("0.5"))
     MAX_ENTRY_DEVIATION: Decimal = Field(default=Decimal(2), ge=0)
     MAX_SPREAD: Decimal = Field(default=Decimal("0.5"), ge=0)
@@ -91,6 +97,9 @@ class Settings(BaseSettings):
             init_settings,
             strategy_flags,
             env_settings,
+            InitSettingsSource(
+                settings_cls, {str(k): v for k, v in read_limits().items()}
+            ),
             dotenv_settings,
             file_secret_settings,
         )
@@ -108,7 +117,7 @@ class Settings(BaseSettings):
         """Return the configured broker clock offset in seconds."""
         return self.MT5_QUOTE_UTC_OFFSET_MINUTES * 60
 
-    @field_validator("MT5_LOGIN", mode="before")
+    @field_validator("MT5_LOGIN", "MAX_PROFIT", "MAX_LOSS", mode="before")
     @classmethod
     def empty_mt5_login_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
