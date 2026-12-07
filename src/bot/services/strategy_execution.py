@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing, contextmanager
-from decimal import Decimal
+from dataclasses import replace
+from decimal import Decimal, InvalidOperation
 from time import time
 from typing import TYPE_CHECKING, Any
 
@@ -198,6 +199,83 @@ class StrategyExecution:
                 (status, deal, *self.scope, self.timeframe.name, bar),
             )
 
+    def daily_position_owned(self, db: sqlite3.Connection, position: int) -> bool:
+        history = self.service.position_deals(position)
+        entries = [
+            deal
+            for deal in history
+            if deal.get("entry") == self.service.mt5.DEAL_ENTRY_IN
+        ]
+        if not entries:
+            raise MT5ServiceError("Missing opening deal in daily history")
+        matched = []
+        for deal in entries:
+            row = db.execute(
+                "SELECT 1 FROM attempts WHERE server=? AND login=? AND symbol=? "
+                "AND magic=? AND (deal=? OR 'fb-' || lower(timeframe) || '-' || bar=?) "
+                "AND status IN ('filled','partial')",
+                (
+                    *self.scope,
+                    deal.get("magic"),
+                    deal.get("ticket"),
+                    deal.get("comment"),
+                ),
+            ).fetchone()
+            if not row and str(deal.get("comment", "")).startswith("fb-"):
+                raise MT5ServiceError(
+                    "Unverified strategy opening deal in daily history"
+                )
+            matched.append(bool(row))
+        if any(matched) and (
+            not all(matched) or any(d.get("entry") not in (0, 1, 3) for d in history)
+        ):
+            raise MT5ServiceError("Ambiguous daily position ownership")
+        return all(matched)
+
+    def check_daily_limits(self) -> None:
+        profit, loss = self.settings.MAX_PROFIT, self.settings.MAX_LOSS
+        if profit is None and loss is None:
+            return
+        now = int(time())
+        offset = self.settings.mt5_quote_utc_offset_seconds
+        history = self.service.deals_between(now - now % 86400 + offset, now + offset)
+        owned: dict[int, bool] = {}
+        net = Decimal(0)
+        with open_journal(self.journal) as db:
+            for deal in sorted(
+                history, key=lambda d: (d.get("time_msc", 0), d.get("ticket", 0))
+            ):
+                if deal.get("symbol") != self.symbol or deal.get("type") not in (0, 1):
+                    continue
+                position = deal.get("position_id")
+                if not position:
+                    raise MT5ServiceError("Missing position in daily history")
+                if position not in owned:
+                    owned[position] = self.daily_position_owned(db, position)
+                if owned[position]:
+                    try:
+                        change = sum(
+                            (
+                                Decimal(str(deal[k]))
+                                for k in ("profit", "commission", "swap", "fee")
+                            ),
+                            Decimal(0),
+                        )
+                        if not change.is_finite():
+                            raise ValueError
+                    except (InvalidOperation, ValueError, KeyError) as exc:
+                        raise MT5ServiceError(
+                            "Incomplete realized strategy P&L"
+                        ) from exc
+                    net += change
+                    if (
+                        profit is not None
+                        and net >= profit
+                        or loss is not None
+                        and net <= -loss
+                    ):
+                        raise MT5ServiceError("Daily strategy P&L limit reached")
+
     def market(self, bar: int, signal: Breakout) -> tuple[Decimal, Decimal, Decimal]:
         settings = self.settings
         age = (
@@ -332,7 +410,12 @@ class StrategyExecution:
         return volume
 
     def request(
-        self, bar: int, signal: Breakout, account: dict[str, Any]
+        self,
+        bar: int,
+        signal: Breakout,
+        account: dict[str, Any],
+        *,
+        require_cross: bool = False,
     ) -> tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]]:
         service, settings = self.service, self.settings
         info = service.symbol_info(self.symbol)
@@ -351,6 +434,11 @@ class StrategyExecution:
         ):
             raise MT5ServiceError("Symbol trading permissions exclude this direction")
         bid, ask, price = self.market(bar, signal)
+        if require_cross and (
+            price <= signal.entry if signal.side == "buy" else price >= signal.entry
+        ):
+            raise MT5ServiceError("Quote moved back across entry trigger")
+        signal = replace(signal, target=price + 2 * (price - signal.stop))
         point = amount(info.get("point"), "point")
         tick_size = amount(info.get("trade_tick_size"), "tick size")
         distance = point * max(
@@ -407,7 +495,9 @@ class StrategyExecution:
             (bid, ask),
         )
 
-    def execute(self, bar: int, decisions: list[Decision]) -> str:
+    def execute(
+        self, bar: int, decisions: list[Decision], *, selected: str | None = None
+    ) -> str:
         expected_names = [name for name, _, _ in self.settings.strategy_rules]
         if [d.name for d in decisions] != expected_names:
             return "Skipped · incomplete or inconsistent strategy ballot"
@@ -426,18 +516,31 @@ class StrategyExecution:
         try:
             account = demo_account(self.service, self.settings)
             self.reconcile()
+            self.check_daily_limits()
             positions = self.strategy_positions()
             reasons = []
             for decision in signals:
-                if decision.signal is None:
+                if decision.signal is None or (
+                    selected is not None and decision.name != selected
+                ):
                     continue
                 try:
-                    prepared = self.request(bar, decision.signal, account)
+                    prepared = self.request(
+                        bar,
+                        decision.signal,
+                        account,
+                        require_cross=selected is not None,
+                    )
                 except MT5ServiceError as exc:
                     reasons.append(str(exc))
                     continue
                 return self.submit(
-                    bar, decision.name, decision.signal, prepared, positions
+                    bar,
+                    decision.name,
+                    decision.signal,
+                    prepared,
+                    positions,
+                    require_cross=selected is not None,
                 )
             return "Skipped · " + ", ".join(dict.fromkeys(reasons))
         except MT5ServiceError as exc:
@@ -452,6 +555,7 @@ class StrategyExecution:
         quote: tuple[Decimal, Decimal],
     ) -> None:
         self.flat()
+        self.check_daily_limits()
         bid, ask, _ = self.market(bar, signal)
         if (bid, ask) != quote:
             raise MT5ServiceError("Quote changed during broker check")
@@ -471,6 +575,8 @@ class StrategyExecution:
         signal: Breakout,
         prepared: tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]],
         positions: list[dict[str, Any]],
+        *,
+        require_cross: bool = False,
     ) -> str:
         request, loss, margin, quote = prepared
         reserved = False
@@ -496,7 +602,10 @@ class StrategyExecution:
                     closed += 1
                 self.flat()
                 request, loss, margin, quote = self.request(
-                    bar, signal, demo_account(self.service, self.settings)
+                    bar,
+                    signal,
+                    demo_account(self.service, self.settings),
+                    require_cross=require_cross,
                 )
             result = self.service.checked_request(
                 request,
