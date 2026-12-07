@@ -40,3 +40,5 @@ Manual stop management now trails one level behind each intermediate TP, startin
 - [x] Expose an environment switch for each strategy and exclude disabled rules from voting.
 
 - [x] Build the local strategy research and execution journal dashboard in the FoxBot repository.
+
+- [x] Add validated timeframe selection, live crossing entries, 1:2 strategy targets and configurable daily realized P&L limits.
