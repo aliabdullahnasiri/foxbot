@@ -175,3 +175,5 @@ next monitor launch. Shell-defined rule switches remain locked.
 The opt-in Fibonacci retracement rule uses confirmed swings, a 50–61.8%
 pullback, a 78.6% stop and a 127.2% extension target. Historical performance
 and broker execution validation remain open.
+
+Strategy submission now requires a validated timeframe rule and a live crossing. The monitor uses 2R targets and optional daily realized P&L limits. Verify quote crossings, historical selection and UTC-day accounting on the demo terminal.
