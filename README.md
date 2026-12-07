@@ -70,10 +70,27 @@ The default majority is calculated from the enabled rules.
 
 In all-timeframe demo execution, at least 10 of 18 timeframes must agree.
 Longer timeframe votes remain current until their next candle is due to close.
-A newly evaluated, qualifying candle on the winning side supplies the order
-levels and must meet the normal signal-age limit. Each scan can select one
-entry, preferring the latest close and then the shortest timeframe on a tie.
-The usual replacement, quote, risk, and broker checks apply.
+At startup the monitor compares enabled rules independently on each timeframe.
+It ranks them by average net return per unit of initial risk on the older 512
+of 1,024 closed broker bars. Only the winner is checked on the newer 512 bars.
+Both halves require at least 20 simulated trades and positive net expectancy.
+Missing costs, insufficient history or a failed validation leave the timeframe
+without a selected rule. Restart the monitor to refresh the ranking.
+
+The comparison estimates entries when the next candle spans the trigger and
+uses a 2R target. It charges the configured spread limit, two slippage
+allowances and the estimated round-trip fee. It counts ambiguous stop/target
+touches as losses and marks unresolved trades at the last close before a gap
+or sample boundary. Candle history cannot reconstruct tick order, actual
+fills or the live consensus filter.
+
+A closed candle arms the selected rule when it agrees with the vote. The
+first fresh quote establishes a baseline. A later ask crossing above the
+signal close triggers a buy, or a later bid crossing below it triggers a sell.
+The setup expires at the next candle close or the signal-age limit, whichever
+comes first. A single snapshot cannot establish a crossing. If several
+timeframes cross in one scan, the newest setup wins, with shorter timeframes
+first on a tie.
 
 Set `STRATEGY_IGNORE_ABSTAINS=true` in `.env` to require strictly more than
 90% of active votes for BUY or SELL. The denominator is `BUY + SELL`. For
@@ -155,9 +172,9 @@ holds. These variants share price history and their votes can be correlated.
 The 50 rules use the signal candle’s low for a BUY stop and its high for a
 SELL stop. Values on a threshold or between thresholds abstain.
 
-Each rule uses the signal close as its reference entry and a target one stop
-distance away. Simultaneous candidates share a fresh MT5 quote and receive
-independent spread, deviation, and stop/target checks. The default is dry run.
+The monitor previews each candidate with a target two stop distances from
+the quoted entry. Strategy submission recalculates this target at the checked
+order price. Actual fills and fees can change realized reward and risk.
 
 ### Execute strategy signals on demo
 
@@ -178,17 +195,14 @@ and margin for each candidate order.
 With the default voting method, at least 26 of the 50 rules enabled in
 `.env.example` must agree on the same closed candle. Enabled rules that are
 inactive, warming up, or have invalid candles count as abstentions.
-A minority voting the opposite way does
-not veto the majority. FoxBot considers only majority-side candidates in
-registry order. On each new qualifying candle, demo submission checks the
-proposed entry, closes previous strategy positions on the symbol, then
-rechecks the market and account before opening one new position. This also
-applies to consecutive signals in the same direction. Each close uses its
-position ticket. FoxBot verifies ownership against opening deals and its
+When the selected rule crosses its trigger on the majority side, demo submission
+checks the proposed entry, closes previous strategy positions on the symbol,
+then rechecks the market and account before opening one new position.
+Each close uses its position ticket. FoxBot verifies ownership against opening deals and its
 strategy journal. An unmanaged position or pending order blocks replacement.
 Closing and reopening are separate broker operations. If entry checks fail
 after closing, the symbol can remain flat. Each order includes the selected signal’s stop
-and target. The panel reports the execution result or the reason for skipping.
+and a 2R target. The panel reports the execution result or the reason for skipping.
 
 Submission attempts are recorded in `~/.foxbot/strategy.sqlite3` before sending.
 An uncertain result blocks further entries for that account and symbol. FoxBot
