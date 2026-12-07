@@ -4,9 +4,13 @@ import { Check, LockKeyhole, Save } from "lucide-react";
 import { Dropdown, RuleSearch } from "./controls";
 import { ReportSkeleton } from "./ReportSkeleton";
 
+import DailyLimits from "./DailyLimits";
+
 const endpoint = "/api/strategy-rules";
 
 export default function StrategyRules({ ruleName }) {
+  const [limits, setLimits] = useState({});
+  const [lockedLimits, setLockedLimits] = useState([]);
   const [rules, setRules] = useState(null);
   const [revision, setRevision] = useState(0);
   const [changes, setChanges] = useState({});
@@ -21,7 +25,9 @@ export default function StrategyRules({ ruleName }) {
     fetch(endpoint, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Could not load strategy rules.");
-        const { data } = await response.json();
+        const { data, limits, locked_limits } = await response.json();
+        setLimits(limits);
+        setLockedLimits(locked_limits);
         setRules(data);
       })
       .catch(() => {
@@ -145,6 +151,11 @@ export default function StrategyRules({ ruleName }) {
               </Button>
             )}
           </div>
+          <DailyLimits
+            limits={limits}
+            locked={lockedLimits}
+            onSaved={setLimits}
+          />
           <section
             className="records ruleSettings"
             aria-labelledby="rule-settings-title"
