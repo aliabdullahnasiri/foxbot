@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -31,6 +31,7 @@ from bot.services.strategy import (
     vote_direction,
 )
 from bot.services.strategy_execution import StrategyExecution
+from bot.services.strategy_selection import EntryWatch, select_rule
 from bot.services.timeframe import Timeframe
 
 from .mt5.order import connection
@@ -83,6 +84,7 @@ def report(
     *,
     execution: str | None = None,
     timeframe: Timeframe = Timeframe.M1,
+    selection: str = "",
 ) -> Group:
     closed = datetime.fromtimestamp(
         last_bar + timeframe.seconds - settings.mt5_quote_utc_offset_seconds,
@@ -91,6 +93,7 @@ def report(
     signals = [d for d in decisions if d.signal]
     mode = "Demo execution" if execution is not None else "Dry run"
     header = Text(f"{settings.MT5_SYMBOL}  ·  {timeframe.name}  ·  {mode}")
+    header.append(f"\n{selection}")
     if execution is not None:
         header.append(f"\nMT5 · {execution}", style="bold")
     header.append(f"\nCandle closed {closed:%Y-%m-%d %H:%M} UTC")
@@ -159,6 +162,8 @@ def signal_table(
             continue
         buy = signal.side == "buy"
         side = Text(signal.side.upper(), style="bold green" if buy else "bold red")
+        price = signal.entry if quote is None else quote[1 if buy else 0]
+        signal = replace(signal, target=price + 2 * (price - signal.stop))
         check = Text("Unavailable", style="yellow")
         if quote is not None:
             bid, ask = quote
@@ -208,6 +213,7 @@ def timeframe_report(
     buys: int,
     sells: int,
     last_outcome: str,
+    rankings: dict[Timeframe, str | None],
 ) -> Group:
     table = Table(title=f"{settings.MT5_SYMBOL} · All timeframes", box=box.SIMPLE)
     for label in (
@@ -217,6 +223,7 @@ def timeframe_report(
         "SELL",
         "Abstain",
         "Vote",
+        "Selected rule",
     ):
         table.add_column(label)
     for p in Timeframe:
@@ -229,6 +236,7 @@ def timeframe_report(
                 "—",
                 "—",
                 errors.get(p, "Waiting for candle"),
+                rankings.get(p) or "Insufficient data",
             )
         else:
             stamp = scan.bar + p.seconds - settings.mt5_quote_utc_offset_seconds
@@ -239,6 +247,7 @@ def timeframe_report(
                 str(scan.sells),
                 str(len(scan.decisions) - scan.buys - scan.sells),
                 scan.direction.upper() if scan.direction else "Abstain",
+                rankings.get(p) or "Insufficient data",
             )
     return Group(
         Text(
@@ -255,10 +264,11 @@ def refresh_timeframes(
     snapshots: dict[Timeframe, FrameScan],
     errors: dict[Timeframe, str],
     now: float,
+    periods: tuple[Timeframe, ...],
 ) -> list[Timeframe]:
     updated = []
     rules = settings.strategy_rules
-    for period in Timeframe:
+    for period in periods:
         previous = snapshots.get(period)
         if previous and now < previous.bar + 2 * period.seconds:
             continue
@@ -295,72 +305,117 @@ def scan_timeframes(
     once: bool,
     submit: bool,
     volume: Decimal | None,
+    periods: tuple[Timeframe, ...],
 ) -> None:
     snapshots: dict[Timeframe, FrameScan] = {}
     errors: dict[Timeframe, str] = {}
     engines: dict[Timeframe, StrategyExecution] = {}
     journal = Path.home() / ".foxbot" / "strategy.sqlite3"
     if submit:
-        engines[Timeframe.M1] = StrategyExecution(
-            service, settings, journal, volume=volume
+        engines[periods[0]] = StrategyExecution(
+            service, settings, journal, volume=volume, timeframe=periods[0]
         )
+    rankings = {}
+    for period in periods:
+        try:
+            rankings[period] = select_rule(
+                service,
+                settings,
+                period,
+                time() + settings.mt5_quote_utc_offset_seconds,
+            )
+        except MT5ServiceError:
+            rankings[period] = None
+    watches: dict[Timeframe, EntryWatch] = {}
     interactive = console.is_interactive and not once
     display = (
         Live(console=console, auto_refresh=False) if interactive else nullcontext()
     )
-    ignore_abstains = settings.STRATEGY_IGNORE_ABSTAINS
-    last_outcome = "Waiting for a qualifying candle" if submit else "Dry run"
+    outcome = "Waiting for live price crossing"
     with display as live:
+        if not once:
+            console.print("Waiting for a fresh closed candle")
         while True:
+            started = perf_counter()
             now = time() + settings.mt5_quote_utc_offset_seconds
-            old_errors = errors.copy()
-            updated = refresh_timeframes(service, settings, snapshots, errors, now)
-
-            if updated or errors != old_errors or once:
-                # One trading decision after the entire scan. Expired ballots abstain.
-                now = time() + settings.mt5_quote_utc_offset_seconds
-                current = {
-                    p: v for p, v in snapshots.items() if now < v.bar + 2 * p.seconds
-                }
-                buys = sum(v.direction == "buy" for v in current.values())
-                sells = sum(v.direction == "sell" for v in current.values())
-                direction = vote_direction(
-                    buys, sells, len(Timeframe), ignore_abstains=ignore_abstains
+            updated = refresh_timeframes(
+                service, settings, snapshots, errors, now, periods
+            )
+            now = time() + settings.mt5_quote_utc_offset_seconds
+            current = {
+                p: v for p, v in snapshots.items() if now < v.bar + 2 * p.seconds
+            }
+            buys = sum(v.direction == "buy" for v in current.values())
+            sells = sum(v.direction == "sell" for v in current.values())
+            direction = vote_direction(
+                buys,
+                sells,
+                len(periods),
+                ignore_abstains=settings.STRATEGY_IGNORE_ABSTAINS,
+            )
+            for period in updated:
+                watches.pop(period, None)
+                scan = current.get(period)
+                if scan:
+                    for decision in scan.decisions:
+                        if (
+                            decision.name == rankings[period]
+                            and decision.signal
+                            and decision.signal.side == scan.direction
+                        ):
+                            watches[period] = EntryWatch(decision.signal, scan.bar)
+            crossed = []
+            for period, watch in watches.items():
+                scan = current.get(period)
+                if not scan or scan.bar != watch.bar or scan.direction != direction:
+                    watch.previous = None
+                    continue
+                if watch.observe(service, settings, period, now):
+                    crossed.append(period)
+            if crossed:
+                period = max(
+                    crossed, key=lambda p: (current[p].bar + p.seconds, -p.seconds)
                 )
-                eligible = [
-                    p
-                    for p in updated
-                    if direction is not None
-                    and p in current
-                    and current[p].direction == direction
-                    and now - (current[p].bar + p.seconds)
-                    < settings.MAX_SIGNAL_AGE_SECONDS
-                ]
-                if submit and eligible:
-                    # Prefer the newest close, then the shortest timeframe on a tie.
-                    period = max(
-                        eligible, key=lambda p: (current[p].bar + p.seconds, -p.seconds)
-                    )
+                scan = current[period]
+                outcome = f"{period.name} · {rankings[period]} · live trigger crossed"
+                if submit:
                     if period not in engines:
                         engines[period] = StrategyExecution(
                             service, settings, journal, volume=volume, timeframe=period
                         )
-                    scan = current[period]
-                    last_outcome = f"Last execution · {period.name} · " + engines[
-                        period
-                    ].execute(scan.bar, scan.decisions)
+                    outcome = engines[period].execute(
+                        scan.bar, scan.decisions, selected=rankings[period]
+                    )
+            if len(periods) == 1 and periods[0] in current:
+                period = periods[0]
+                scan = current[period]
+                view = report(
+                    scan.bar,
+                    scan.decisions,
+                    service,
+                    settings,
+                    (perf_counter() - started) * 1000,
+                    execution=outcome if submit else None,
+                    timeframe=period,
+                    selection=f"Selected rule · {rankings[period] or 'Insufficient data'}"
+                    + ("" if submit else f" · {outcome}"),
+                )
+            elif len(periods) == 1:
+                view = Text(errors.get(periods[0], "Waiting for a fresh closed candle"))
+            else:
                 view = timeframe_report(
                     settings,
                     current,
                     errors,
                     buys=buys,
                     sells=sells,
-                    last_outcome=last_outcome,
+                    last_outcome=outcome,
+                    rankings=rankings,
                 )
-                if live is None:
-                    console.print(view)
-                else:
-                    live.update(view, refresh=True)
+            if live is not None:
+                live.update(view, refresh=True)
+            elif updated or crossed or once:
+                console.print(view)
             if once:
                 return
             sleep(1)
@@ -402,79 +457,11 @@ def run(once: bool, submit: bool, volume: str | None, timeframe_name: str) -> No
         if not re.fullmatch(r"XAUUSD[A-Za-z0-9._-]*", symbol):
             raise click.ClickException("MT5_SYMBOL must be XAUUSD with optional suffix")
 
-        if timeframe_name == "ALL":
-            scan_timeframes(service, settings, once=once, submit=submit, volume=lots)
-            return
-        timeframe = Timeframe[timeframe_name]
-        rules = settings.strategy_rules
-        executor = (
-            StrategyExecution(
-                service,
-                settings,
-                Path.home() / ".foxbot" / "strategy.sqlite3",
-                volume=lots,
-                timeframe=timeframe,
-            )
-            if submit
-            else None
+        periods = (
+            tuple(Timeframe)
+            if timeframe_name == "ALL"
+            else (Timeframe[timeframe_name],)
         )
-        mode = "Demo execution" if submit else "Dry run"
-        waiting = Panel(
-            Text(
-                f"{symbol}  ·  {timeframe.name}  ·  {mode}"
-                "\nWaiting for a fresh closed candle"
-                f"  ·  {len(rules)} strategies"
-            ),
-            title="Strategy monitor",
-            title_align="left",
-            border_style="cyan",
+        scan_timeframes(
+            service, settings, once=once, submit=submit, volume=lots, periods=periods
         )
-        interactive = console.is_interactive and not once
-        display = (
-            Live(waiting, console=console, auto_refresh=False)
-            if interactive
-            else nullcontext()
-        )
-        last_bar = 0
-        showing_waiting = True
-        with display as live:
-            if live is None and not once:
-                console.print(waiting)
-            while True:
-                started = perf_counter()
-                bars = service.candle_bars(symbol, HISTORY_COUNT, timeframe)
-                offset = settings.mt5_quote_utc_offset_seconds
-                now = time() + offset
-                result = evaluate_all(bars, now, last_bar, timeframe, rules=rules)
-                if result is not None:
-                    last_bar, decisions = result
-                    elapsed = (perf_counter() - started) * 1000
-                    showing_waiting = False
-                    execution = (
-                        executor.execute(last_bar, decisions) if executor else None
-                    )
-                    frame = report(
-                        last_bar,
-                        decisions,
-                        service,
-                        settings,
-                        elapsed,
-                        execution=execution,
-                        timeframe=timeframe,
-                    )
-                    if live is not None:
-                        live.update(frame, refresh=True)
-                    else:
-                        console.print(frame)
-                elif once:
-                    console.print(waiting)
-                elif (
-                    live is not None
-                    and not showing_waiting
-                    and now >= last_bar + 2 * timeframe.seconds
-                ):
-                    live.update(waiting, refresh=True)
-                    showing_waiting = True
-                if once:
-                    return
-                sleep(1)
