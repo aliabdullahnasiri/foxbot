@@ -712,11 +712,23 @@ def test_all_timeframes_finish_scan_before_one_trade(
         return record(retcode=MetaTrader5.TRADE_RETCODE_DONE, deal=123, order=456)
 
     bridge.remote.order_send.side_effect = send
-    args = ["strategy", "run", "--once"]
+    monkeypatch.setattr(strategy_cli, "select_rule", lambda *_: "breakout-1")
+    tick = bridge.remote.symbol_info_tick.return_value
+    bridge.remote.symbol_info_tick.return_value = tick._replace(bid=2499.75, ask=2500)
+
+    def advance(_delay):
+        if bridge.remote.symbol_info_tick.return_value.ask > 2500:
+            raise KeyboardInterrupt
+        bridge.remote.symbol_info_tick.return_value = tick._replace(
+            time_msc=tick.time_msc + 1
+        )
+
+    monkeypatch.setattr(strategy_cli, "sleep", advance)
+    args = ["strategy", "run"]
     if submit:
         args.extend(["--submit", "--volume", "0.01"])
     result = CliRunner().invoke(main, args)
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     assert "All timeframes" in result.output
     assert f"BUY {support}" in result.output
     assert ("BUY 100.00%" if ignore_abstains else "Need 10 of 18") in result.output
@@ -831,7 +843,7 @@ def test_strategy_sends_one_checked_risk_sized_order_across_restarts(
     signal = signals[0].signal
     assert signal is not None
     assert request["sl"] == signal.stop
-    assert request["tp"] == signal.target
+    assert request["tp"] == request["price"] + 2 * (request["price"] - request["sl"])
     assert request["volume"] == (0.17 if side == "buy" else 0.10)
     assert request["comment"] == f"fb-m1-{bar}"
     assert bridge.remote.order_check.call_args.args[0] == request
@@ -1071,12 +1083,26 @@ def test_strategy_submit_cli_executes_signal(
             {"time": bar, "high": 2501, "low": 2499, "close": 2500},
         )
     )
-    args = ["strategy", "run", "--once", "--submit"]
+    monkeypatch.setattr(strategy_cli, "select_rule", lambda *_: "breakout-1")
+    tick = bridge.remote.symbol_info_tick.return_value
+    bridge.remote.symbol_info_tick.return_value = tick._replace(bid=2499.75, ask=2500)
+
+    def advance(_delay):
+        if bridge.remote.order_send.called:
+            raise KeyboardInterrupt
+        if bridge.remote.symbol_info_tick.return_value.ask > 2500:
+            pytest.fail("Expected one order after crossing")
+        bridge.remote.symbol_info_tick.return_value = tick._replace(
+            time_msc=tick.time_msc + 1
+        )
+
+    monkeypatch.setattr(strategy_cli, "sleep", advance)
+    args = ["strategy", "run", "--submit"]
     args.extend(["--timeframe", period.name.lower()])
     if volume is not None:
         args.extend(["--volume", volume])
     result = CliRunner().invoke(main, args)
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1, result.output
     assert "Demo execution" in result.output
     assert period.name in result.output
     assert (
@@ -1129,3 +1155,39 @@ def test_strategy_cli_rejects_invalid_volume(bridge, args, reason):
     assert result.exit_code == 2, result.output
     assert reason in result.output
     bridge.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(("pnl", "field"), [(52, "MAX_PROFIT"), (-48, "MAX_LOSS")])
+def test_daily_limit_counts_owned_deals_after_costs_and_latches(
+    execution, service, tmp_path, pnl, field
+):
+    bridge, settings, _ = execution
+    setattr(settings, field, Decimal(50))
+    engine = StrategyExecution(service, settings, tmp_path / "journal")
+    engine.reserve(60, "breakout-1")
+    engine.finish(60, "filled", 123)
+    entry = record(entry=0, ticket=123, magic=settings.MT5_MAGIC, comment="fb-m1-60")
+
+    def history(*args, **kwargs):
+        if kwargs:
+            return (entry,)
+        return tuple(
+            record(
+                symbol=SYMBOL,
+                type=1,
+                position_id=99,
+                time_msc=i,
+                ticket=i,
+                profit=net,
+                commission=-1,
+                swap=0,
+                fee=-1,
+            )
+            for i, net in enumerate((pnl, -pnl), 1)
+        )
+
+    bridge.remote.history_deals_get.side_effect = history
+    assert "Daily strategy P&L limit reached" in engine.execute(
+        int(time()) - 61, strategy_votes()
+    )
+    bridge.remote.order_send.assert_not_called()
