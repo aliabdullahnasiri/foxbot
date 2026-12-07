@@ -83,3 +83,25 @@ async def test_fibonacci_rule_is_listed_and_opt_in(client, monkeypatch):
     )
     assert saved.status_code == 200
     assert FIBONACCI_RULE in {name for name, _, _ in get_settings().strategy_rules}
+
+
+@pytest.mark.asyncio
+async def test_daily_limits_save_validate_clear_and_respect_shell(client, monkeypatch):
+    path = "/api/strategy-rules"
+    saved = await client.patch(
+        path, json={"limits": {"MAX_PROFIT": "100", "MAX_LOSS": "50"}}
+    )
+    assert saved.status_code == 200
+    assert get_settings().MAX_LOSS == 50
+    assert (
+        await client.patch(path, json={"limits": {"MAX_LOSS": -1}})
+    ).status_code == 422
+    assert (
+        await client.patch(path, json={"limits": {"MAX_LOSS": None}})
+    ).status_code == 200
+    assert get_settings().MAX_LOSS is None
+    monkeypatch.setenv("MAX_PROFIT", "75")
+    assert (await client.get(path)).json()["limits"]["MAX_PROFIT"] == "75"
+    assert (
+        await client.patch(path, json={"limits": {"MAX_PROFIT": "80"}})
+    ).status_code == 409
