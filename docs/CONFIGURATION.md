@@ -48,6 +48,21 @@ loads the new switches.
 
 These price limits are **example configuration values**, not proven broker-safe settings; verify them against the current symbol and volatility. Convert numeric values using `Decimal` when performing risk calculations.
 
+## Daily strategy limits
+
+Set `MAX_PROFIT` and `MAX_LOSS` to positive amounts in account currency.
+For example, `MAX_PROFIT=100` and `MAX_LOSS=50` stop new entries after net
+realized strategy P&L reaches +100 or −50 during a UTC day. Each limit is
+optional. The calculation includes profit, commissions, fees and swaps on
+deals belonging to journal-verified strategy positions for the configured
+account and symbol. An earlier crossing continues to block entries until the
+next UTC day. Positions retain their existing protective orders.
+
+Edit the limits under **Rules → Daily trading limits** at `/analytics/#rules`.
+Saving creates `.env.strategy-limits.json` next to `.env`. A blank dashboard
+override disables that limit. Shell settings take precedence over dashboard
+overrides, followed by `.env`. Restart the strategy monitor to load changes.
+
 ## Setup
 
 1. Install Python 3.12 and `uv`, then run `uv sync` from the repository root.
