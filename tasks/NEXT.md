@@ -181,3 +181,5 @@ Strategy submission now requires a validated timeframe rule and a live crossing.
 Daily profit and loss inputs now share the floating labels and keyboard focus treatment used by analytics search fields.
 
 Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker-side consensus fill verification remains open.
+
+Closed-candle consensus now honors the active-vote setting in the monitor and demo execution. Live demo fill verification remains open.
