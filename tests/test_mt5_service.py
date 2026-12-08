@@ -1066,7 +1066,11 @@ def test_strategy_submit_cli_executes_signal(
     bridge, settings, _ = execution
     settings.STRATEGY_CONSENSUS_ENTRY = consensus
     if consensus:
-        settings.strategy_enabled = {name: name == "breakout-1" for name, _, _ in RULES}
+        settings.STRATEGY_IGNORE_ABSTAINS = True
+        settings.strategy_enabled = {
+            name: name in {"breakout-1", "fibonacci-retracement-32"}
+            for name, _, _ in RULES
+        }
     bridge.allow_send = True
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("bot.core.settings.get_settings", lambda: settings)
