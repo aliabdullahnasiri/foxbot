@@ -179,3 +179,5 @@ and broker execution validation remain open.
 Strategy submission now requires a validated timeframe rule and a live crossing. The monitor uses 2R targets and optional daily realized P&L limits. Verify quote crossings, historical selection and UTC-day accounting on the demo terminal.
 
 Daily profit and loss inputs now share the floating labels and keyboard focus treatment used by analytics search fields.
+
+Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker-side consensus fill verification remains open.
