@@ -1057,12 +1057,16 @@ def test_legacy_pending_order_blocks_other_timeframes(execution, service, tmp_pa
     bridge.remote.order_send.assert_not_called()
 
 
+@pytest.mark.parametrize("consensus", [False, True])
 @pytest.mark.parametrize("volume", [None, "0.03"])
 @pytest.mark.parametrize("period", [Timeframe.M1, Timeframe.M5])
 def test_strategy_submit_cli_executes_signal(
-    execution, tmp_path, monkeypatch, volume, period
+    execution, tmp_path, monkeypatch, volume, period, consensus
 ):
     bridge, settings, _ = execution
+    settings.STRATEGY_CONSENSUS_ENTRY = consensus
+    if consensus:
+        settings.strategy_enabled = {name: name == "breakout-1" for name, _, _ in RULES}
     bridge.allow_send = True
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("bot.core.settings.get_settings", lambda: settings)
@@ -1083,7 +1087,8 @@ def test_strategy_submit_cli_executes_signal(
             {"time": bar, "high": 2501, "low": 2499, "close": 2500},
         )
     )
-    monkeypatch.setattr(strategy_cli, "select_rule", lambda *_: "breakout-1")
+    selector = Mock(return_value="breakout-1")
+    monkeypatch.setattr(strategy_cli, "select_rule", selector)
     tick = bridge.remote.symbol_info_tick.return_value
     bridge.remote.symbol_info_tick.return_value = tick._replace(bid=2499.75, ask=2500)
 
@@ -1099,10 +1104,14 @@ def test_strategy_submit_cli_executes_signal(
     monkeypatch.setattr(strategy_cli, "sleep", advance)
     args = ["strategy", "run", "--submit"]
     args.extend(["--timeframe", period.name.lower()])
+    if consensus:
+        args.append("--once")
     if volume is not None:
         args.extend(["--volume", volume])
     result = CliRunner().invoke(main, args)
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == (0 if consensus else 1), result.output
+    if consensus:
+        selector.assert_not_called()
     assert "Demo execution" in result.output
     assert period.name in result.output
     assert (
