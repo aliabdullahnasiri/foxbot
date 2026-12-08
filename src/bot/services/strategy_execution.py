@@ -510,10 +510,10 @@ class StrategyExecution:
             consensus_entry=self.settings.STRATEGY_CONSENSUS_ENTRY,
         )
         if side is None:
-            if self.settings.STRATEGY_CONSENSUS_ENTRY:
-                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of enabled rules"
             if self.settings.STRATEGY_IGNORE_ABSTAINS:
                 return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of active votes"
+            if self.settings.STRATEGY_CONSENSUS_ENTRY:
+                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of enabled rules"
             return "Skipped · no strict majority"
         signals = [d for d in decisions if d.signal and d.signal.side == side]
         try:
