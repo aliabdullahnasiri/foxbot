@@ -180,9 +180,10 @@ order price. Actual fills and fees can change realized reward and risk.
 
 Set `STRATEGY_CONSENSUS_ENTRY=true` for immediate demo entry on a fresh
 closed candle when strictly more than 90% of enabled rules signal the same
-side on one timeframe. Abstentions count in the denominator. With all 84
-rules enabled, 76 matching votes qualify. This setting takes precedence over
-`STRATEGY_IGNORE_ABSTAINS` and replaces historical rule selection, the live
+side on one timeframe. By default abstentions count in the denominator. With all 84
+rules enabled, 76 matching votes qualify. Set `STRATEGY_IGNORE_ABSTAINS=true`
+to count only BUY and SELL signals. A single active rule can then qualify,
+and a candle with no signals is skipped. Consensus entry replaces historical rule selection, the live
 crossing and the cross-timeframe vote. Simultaneous qualifying candles
 produce one candidate, newest close first and shortest timeframe on ties.
 Demo submission still requires `--submit` and all broker and risk checks.
