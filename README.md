@@ -178,6 +178,15 @@ order price. Actual fills and fees can change realized reward and risk.
 
 ### Execute strategy signals on demo
 
+Set `STRATEGY_CONSENSUS_ENTRY=true` for immediate demo entry on a fresh
+closed candle when strictly more than 90% of enabled rules signal the same
+side on one timeframe. Abstentions count in the denominator. With all 84
+rules enabled, 76 matching votes qualify. This setting takes precedence over
+`STRATEGY_IGNORE_ABSTAINS` and replaces historical rule selection, the live
+crossing and the cross-timeframe vote. Simultaneous qualifying candles
+produce one candidate, newest close first and shortest timeframe on ties.
+Demo submission still requires `--submit` and all broker and risk checks.
+
 Run `uv run bot strategy run --submit` to submit eligible market orders.
 For example, `uv run bot strategy run -t M5 --submit --volume 0.01` requests
 0.01 lots on eligible five-minute signals. Set
