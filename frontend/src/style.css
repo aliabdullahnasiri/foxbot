@@ -391,7 +391,7 @@ h2 {
   font-weight: 650;
   margin-bottom: 6px;
 }
-.searchBox {
+.fieldBox {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -402,16 +402,18 @@ h2 {
   color: #496269;
   min-height: 44px;
 }
-.searchBox:has(input:focus) {
+.fieldBox:focus-within {
+  outline: 2px solid #267264;
+  outline-offset: -2px;
   background: #e9f3f0;
   color: #12594d;
 }
-.searchBox .searchValue {
+.floatingValue {
   flex: 1;
   min-width: 0;
   position: relative;
 }
-.searchValue .fieldLabel {
+.floatingValue .fieldLabel {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
@@ -424,18 +426,18 @@ h2 {
     font-size 140ms ease,
     color 140ms ease;
 }
-.ruleSearch:not([data-empty]) .fieldLabel,
-.searchBox:has(input:focus) .fieldLabel {
+.floatingValue:has(input:not(:placeholder-shown)) .fieldLabel,
+.fieldBox:focus-within .fieldLabel {
   top: 7px;
   transform: none;
   font-size: 11px;
   font-weight: 650;
 }
-.searchBox:has(input:focus) .fieldLabel {
+.fieldBox:focus-within .fieldLabel {
   color: #12594d;
 }
-.searchValue input,
-.searchValue input:focus-visible {
+.floatingValue input,
+.floatingValue input:focus-visible {
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -446,13 +448,45 @@ h2 {
   font-size: 14px;
   outline: none;
 }
-.searchValue input:not(:focus)::placeholder {
+.floatingValue input:not(:focus)::placeholder {
   opacity: 0;
 }
 @media (forced-colors: active) {
-  .searchValue input:focus-visible {
+  .floatingValue input:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+}
+.limitControls {
+  justify-content: flex-start;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  padding-top: 0;
+}
+.limitField {
+  flex: 1 1 170px;
+  max-width: 280px;
+  min-width: 0;
+}
+.limitField .fieldBox {
+  padding-inline-end: 12px;
+}
+.limitField .fieldBox:has(input:disabled) {
+  background: #f2f5f4;
+}
+.limitField small {
+  display: block;
+  margin: 4px 0 0 12px;
+  color: var(--muted);
+}
+@media (max-width: 620px) {
+  .limitControls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .limitField {
+    flex: auto;
+    max-width: none;
   }
 }
 .searchBox input::-webkit-search-cancel-button {
@@ -1374,7 +1408,8 @@ input {
   color: #bfd3d7;
 }
 .floatingSelectTrigger:focus-visible {
-  outline: none;
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
   background: var(--active);
 }
 .floatingSelectField {

@@ -13,9 +13,9 @@ export function RuleSearch({
 }) {
   return (
     <SearchField className="ruleSearch" value={value} onChange={onChange}>
-      <div className="searchBox">
+      <div className="fieldBox searchBox">
         <Search size={16} aria-hidden="true" />
-        <div className="searchValue">
+        <div className="floatingValue">
           <Label className="fieldLabel">{label}</Label>
           <Input placeholder={placeholder} />
         </div>

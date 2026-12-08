@@ -41,30 +41,34 @@ export default function DailyLimits({ limits, locked, onSaved }) {
           </p>
         </div>
       </div>
-      <div className="recordsHead">
+      <div className="recordsHead limitControls">
         {Object.entries({
           MAX_PROFIT: "Maximum profit",
           MAX_LOSS: "Maximum loss",
         }).map(([key, label]) => (
-          <label key={key}>
-            {label}
-            {locked.includes(key) && " (environment locked)"}
-            <br />
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={draft[key] ?? limits[key] ?? ""}
-              disabled={busy || locked.includes(key)}
-              onChange={(e) => {
-                const value = e.target.value;
-                e.target.setCustomValidity(
-                  value && Number(value) <= 0 ? "Enter a positive amount." : "",
-                );
-                setDraft((prev) => ({ ...prev, [key]: value }));
-                setStatus("");
-              }}
-            />
+          <label className="limitField" key={key}>
+            <span className="fieldBox">
+              <span className="floatingValue">
+                <span className="fieldLabel">{label}</span>
+                <input
+                  type="number"
+                  placeholder=" "
+                  step="any"
+                  min="0"
+                  value={draft[key] ?? limits[key] ?? ""}
+                  disabled={busy || locked.includes(key)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    e.target.setCustomValidity(
+                      value && Number(value) <= 0 ? "Enter a positive amount." : "",
+                    );
+                    setDraft((prev) => ({ ...prev, [key]: value }));
+                    setStatus("");
+                  }}
+                />
+              </span>
+            </span>
+            {locked.includes(key) && <small>Environment locked</small>}
           </label>
         ))}
         <button
