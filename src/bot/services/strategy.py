@@ -190,10 +190,10 @@ def vote_direction(
     ignore_abstains: bool,
     consensus_entry: bool = False,
 ) -> Literal["buy", "sell"] | None:
-    if consensus_entry:
-        qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * total
-    elif ignore_abstains:
+    if ignore_abstains:
         qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * (buys + sells)
+    elif consensus_entry:
+        qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * total
     else:
         qualifies = max(buys, sells) > total // 2
     if not qualifies:
