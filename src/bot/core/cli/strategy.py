@@ -64,6 +64,8 @@ def vote_summary(buys: int, sells: int, total: int, settings: Settings) -> str:
     if not total:
         return "No enabled strategies"
     counts = f"BUY {buys}   SELL {sells}   Abstain {total - buys - sells}"
+    if settings.STRATEGY_CONSENSUS_ENTRY:
+        return f"{counts}   Need {total * ACTIVE_VOTE_THRESHOLD // 100 + 1} of {total}"
     if not settings.STRATEGY_IGNORE_ABSTAINS:
         return f"{counts}   Need {total // 2 + 1} of {total}"
     active = buys + sells
@@ -223,7 +225,7 @@ def timeframe_report(
         "SELL",
         "Abstain",
         "Vote",
-        "Selected rule",
+        "Entry policy" if settings.STRATEGY_CONSENSUS_ENTRY else "Selected rule",
     ):
         table.add_column(label)
     for p in Timeframe:
@@ -236,7 +238,11 @@ def timeframe_report(
                 "—",
                 "—",
                 errors.get(p, "Waiting for candle"),
-                rankings.get(p) or "Insufficient data",
+                (
+                    "Rule consensus"
+                    if settings.STRATEGY_CONSENSUS_ENTRY
+                    else rankings.get(p) or "Insufficient data"
+                ),
             )
         else:
             stamp = scan.bar + p.seconds - settings.mt5_quote_utc_offset_seconds
@@ -247,11 +253,18 @@ def timeframe_report(
                 str(scan.sells),
                 str(len(scan.decisions) - scan.buys - scan.sells),
                 scan.direction.upper() if scan.direction else "Abstain",
-                rankings.get(p) or "Insufficient data",
+                (
+                    "Rule consensus"
+                    if settings.STRATEGY_CONSENSUS_ENTRY
+                    else rankings.get(p) or "Insufficient data"
+                ),
             )
     return Group(
         Text(
-            "Timeframe votes · " + vote_summary(buys, sells, len(Timeframe), settings)
+            "Each timeframe needs >90% of enabled rules on one side"
+            if settings.STRATEGY_CONSENSUS_ENTRY
+            else "Timeframe votes · "
+            + vote_summary(buys, sells, len(Timeframe), settings)
         ),
         Text(last_outcome),
         table,
@@ -288,6 +301,7 @@ def refresh_timeframes(
                     sells,
                     len(decisions),
                     ignore_abstains=settings.STRATEGY_IGNORE_ABSTAINS,
+                    consensus_entry=settings.STRATEGY_CONSENSUS_ENTRY,
                 )
                 snapshots[period] = FrameScan(bar, decisions, buys, sells, direction)
                 errors.pop(period, None)
@@ -317,6 +331,9 @@ def scan_timeframes(
         )
     rankings = {}
     for period in periods:
+        if settings.STRATEGY_CONSENSUS_ENTRY:
+            rankings[period] = None
+            continue
         try:
             rankings[period] = select_rule(
                 service,
@@ -331,7 +348,12 @@ def scan_timeframes(
     display = (
         Live(console=console, auto_refresh=False) if interactive else nullcontext()
     )
-    outcome = "Waiting for live price crossing"
+    consensus = settings.STRATEGY_CONSENSUS_ENTRY
+    outcome = (
+        "Waiting for >90% rule agreement"
+        if consensus
+        else "Waiting for live price crossing"
+    )
     with display as live:
         if not once:
             console.print("Waiting for a fresh closed candle")
@@ -353,7 +375,18 @@ def scan_timeframes(
                 len(periods),
                 ignore_abstains=settings.STRATEGY_IGNORE_ABSTAINS,
             )
+            triggered = []
             for period in updated:
+                if consensus:
+                    scan = current.get(period)
+                    if (
+                        scan
+                        and scan.direction
+                        and now - (scan.bar + period.seconds)
+                        < settings.MAX_SIGNAL_AGE_SECONDS
+                    ):
+                        triggered.append(period)
+                    continue
                 watches.pop(period, None)
                 scan = current.get(period)
                 if scan:
@@ -364,20 +397,23 @@ def scan_timeframes(
                             and decision.signal.side == scan.direction
                         ):
                             watches[period] = EntryWatch(decision.signal, scan.bar)
-            crossed = []
             for period, watch in watches.items():
                 scan = current.get(period)
                 if not scan or scan.bar != watch.bar or scan.direction != direction:
                     watch.previous = None
                     continue
                 if watch.observe(service, settings, period, now):
-                    crossed.append(period)
-            if crossed:
+                    triggered.append(period)
+            if triggered:
                 period = max(
-                    crossed, key=lambda p: (current[p].bar + p.seconds, -p.seconds)
+                    triggered, key=lambda p: (current[p].bar + p.seconds, -p.seconds)
                 )
                 scan = current[period]
-                outcome = f"{period.name} · {rankings[period]} · live trigger crossed"
+                outcome = (
+                    f"{period.name} · {scan.direction} · >90% rule agreement"
+                    if consensus
+                    else f"{period.name} · {rankings[period]} · live trigger crossed"
+                )
                 if submit:
                     if period not in engines:
                         engines[period] = StrategyExecution(
@@ -397,7 +433,11 @@ def scan_timeframes(
                     (perf_counter() - started) * 1000,
                     execution=outcome if submit else None,
                     timeframe=period,
-                    selection=f"Selected rule · {rankings[period] or 'Insufficient data'}"
+                    selection=(
+                        "Rule consensus"
+                        if consensus
+                        else f"Selected rule · {rankings[period] or 'Insufficient data'}"
+                    )
                     + ("" if submit else f" · {outcome}"),
                 )
             elif len(periods) == 1:
@@ -414,7 +454,7 @@ def scan_timeframes(
                 )
             if live is not None:
                 live.update(view, refresh=True)
-            elif updated or crossed or once:
+            elif updated or triggered or once:
                 console.print(view)
             if once:
                 return
