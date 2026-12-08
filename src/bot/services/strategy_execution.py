@@ -507,8 +507,11 @@ class StrategyExecution:
             sells,
             len(decisions),
             ignore_abstains=self.settings.STRATEGY_IGNORE_ABSTAINS,
+            consensus_entry=self.settings.STRATEGY_CONSENSUS_ENTRY,
         )
         if side is None:
+            if self.settings.STRATEGY_CONSENSUS_ENTRY:
+                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of enabled rules"
             if self.settings.STRATEGY_IGNORE_ABSTAINS:
                 return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of active votes"
             return "Skipped · no strict majority"
