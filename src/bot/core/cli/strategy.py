@@ -55,7 +55,12 @@ def check_quote(
         return "Spread too wide"
     if deviation > settings.MAX_ENTRY_DEVIATION:
         return "Entry too far"
-    if not min(signal.stop, signal.target) < price < max(signal.stop, signal.target):
+    valid_levels = (
+        signal.stop < bid and ask < signal.target
+        if signal.side == "buy"
+        else signal.target < bid and ask < signal.stop
+    )
+    if not valid_levels:
         return "Outside SL/TP"
     return "Passed"
 
@@ -64,7 +69,7 @@ def vote_summary(buys: int, sells: int, total: int, settings: Settings) -> str:
     if not total:
         return "No enabled strategies"
     counts = f"BUY {buys}   SELL {sells}   Abstain {total - buys - sells}"
-    if settings.STRATEGY_CONSENSUS_ENTRY:
+    if settings.STRATEGY_CONSENSUS_ENTRY and not settings.STRATEGY_IGNORE_ABSTAINS:
         return f"{counts}   Need {total * ACTIVE_VOTE_THRESHOLD // 100 + 1} of {total}"
     if not settings.STRATEGY_IGNORE_ABSTAINS:
         return f"{counts}   Need {total // 2 + 1} of {total}"
@@ -259,9 +264,10 @@ def timeframe_report(
                     else rankings.get(p) or "Insufficient data"
                 ),
             )
+    voters = "active" if settings.STRATEGY_IGNORE_ABSTAINS else "enabled"
     return Group(
         Text(
-            "Each timeframe needs >90% of enabled rules on one side"
+            f"Each timeframe needs >90% of {voters} rules on one side"
             if settings.STRATEGY_CONSENSUS_ENTRY
             else "Timeframe votes · "
             + vote_summary(buys, sells, len(Timeframe), settings)
@@ -404,6 +410,12 @@ def scan_timeframes(
                     continue
                 if watch.observe(service, settings, period, now):
                     triggered.append(period)
+            if consensus and updated and not triggered:
+                outcome = (
+                    "Skipped · candle expired"
+                    if any(current[p].direction for p in updated if p in current)
+                    else "Skipped · insufficient rule agreement"
+                )
             if triggered:
                 period = max(
                     triggered, key=lambda p: (current[p].bar + p.seconds, -p.seconds)
