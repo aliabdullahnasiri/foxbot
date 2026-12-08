@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     MAX_QUOTE_AGE_SECONDS: int = Field(default=10, gt=0)
     ENABLE_TRADING: bool = False
     ENABLE_REAL_TRADING: bool = False
+    STRATEGY_CONSENSUS_ENTRY: bool = False
     STRATEGY_IGNORE_ABSTAINS: bool = False
     strategy_enabled: dict[str, bool] = Field(default_factory=dict)
     MT5_SLIPPAGE_ALLOWANCE: Decimal | None = Field(default=None, gt=0)
