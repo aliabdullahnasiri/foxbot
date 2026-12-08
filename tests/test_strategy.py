@@ -6,6 +6,8 @@ import pytest
 from click.testing import CliRunner
 
 from bot.core.cli import main
+from bot.core.cli.strategy import check_quote
+from bot.core.settings import Settings
 from bot.services.strategy import (
     FIBONACCI_RULE,
     RULES,
@@ -23,7 +25,10 @@ BARS = ((60, 103, 100, 102), (120, 106, 102, 104), (180, 110, 90, 95))
     [(0, 37, "sell"), (10, 1, "buy"), (9, 1, None), (1, 8, None), (0, 0, None)],
 )
 def test_active_vote_direction_requires_more_than_ninety_percent(buys, sells, expected):
-    assert vote_direction(buys, sells, len(RULES), ignore_abstains=True) == expected
+    for consensus in (False, True):
+        assert vote_direction(
+            buys, sells, len(RULES), ignore_abstains=True, consensus_entry=consensus
+        ) == expected
 
 
 @pytest.mark.parametrize(
@@ -33,7 +38,7 @@ def test_active_vote_direction_requires_more_than_ninety_percent(buys, sells, ex
 )
 def test_consensus_counts_every_enabled_rule(buys, sells, total, expected):
     assert vote_direction(
-        buys, sells, total, ignore_abstains=True, consensus_entry=True
+        buys, sells, total, ignore_abstains=False, consensus_entry=True
     ) == expected
 
 
@@ -179,3 +184,11 @@ def test_fibonacci_abstains_when_structure_or_reward_fails(fib_candles, index, v
     bars[index] = (bars[index][0], *values)
     rule = next(rule for rule in RULES if rule[0] == FIBONACCI_RULE)
     assert rule[2](bars) is None
+
+@pytest.mark.parametrize(
+    ("side", "stop", "target"), [("buy", "101", "99"), ("sell", "99", "101")]
+)
+def test_quote_check_rejects_inverted_levels(side, stop, target):
+    price = Decimal(100)
+    signal = Breakout(side, price, Decimal(stop), Decimal(target))
+    assert check_quote(signal, price, price, Settings()) == "Outside SL/TP"
