@@ -26,6 +26,17 @@ def test_active_vote_direction_requires_more_than_ninety_percent(buys, sells, ex
     assert vote_direction(buys, sells, len(RULES), ignore_abstains=True) == expected
 
 
+@pytest.mark.parametrize(
+    ("buys", "sells", "total", "expected"),
+    [(9, 0, 10, None), (75, 0, 84, None), (76, 0, 84, "buy"),
+     (0, 76, 84, "sell"), (0, 0, 0, None)],
+)
+def test_consensus_counts_every_enabled_rule(buys, sells, total, expected):
+    assert vote_direction(
+        buys, sells, total, ignore_abstains=True, consensus_entry=True
+    ) == expected
+
+
 def test_breakout_uses_closed_bars_and_ignores_duplicate():
     assert evaluate(BARS, 181, 0) == (
         120,
