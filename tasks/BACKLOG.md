@@ -44,3 +44,5 @@ Manual stop management now trails one level behind each intermediate TP, startin
 - [x] Add validated timeframe selection, live crossing entries, 1:2 strategy targets and configurable daily realized P&L limits.
 
 Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker-side consensus fill verification remains open.
+
+Closed-candle consensus now honors the active-vote setting in the monitor and demo execution. Live demo fill verification remains open.
