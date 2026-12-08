@@ -42,3 +42,5 @@ Manual stop management now trails one level behind each intermediate TP, startin
 - [x] Build the local strategy research and execution journal dashboard in the FoxBot repository.
 
 - [x] Add validated timeframe selection, live crossing entries, 1:2 strategy targets and configurable daily realized P&L limits.
+
+Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker-side consensus fill verification remains open.
