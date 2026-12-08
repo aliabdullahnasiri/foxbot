@@ -183,9 +183,16 @@ def vote_counts(decisions: list[Decision]) -> tuple[int, int]:
 
 
 def vote_direction(
-    buys: int, sells: int, total: int, *, ignore_abstains: bool
+    buys: int,
+    sells: int,
+    total: int,
+    *,
+    ignore_abstains: bool,
+    consensus_entry: bool = False,
 ) -> Literal["buy", "sell"] | None:
-    if ignore_abstains:
+    if consensus_entry:
+        qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * total
+    elif ignore_abstains:
         qualifies = max(buys, sells) * 100 > ACTIVE_VOTE_THRESHOLD * (buys + sells)
     else:
         qualifies = max(buys, sells) > total // 2
