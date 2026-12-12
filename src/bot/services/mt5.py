@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import pairwise
 from math import isfinite
 from time import sleep, time
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Self
 
 from mt5linux import MetaTrader5
 
@@ -20,6 +20,14 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 MAX_QUOTE_CLOCK_SKEW_SECONDS = 3
+
+
+class Candle(NamedTuple):
+    time: int
+    open: float
+    high: float
+    low: float
+    close: float
 
 
 class MT5ServiceError(RuntimeError):
@@ -165,28 +173,24 @@ class MT5Service:
                 raise MT5ServiceError(f"Symbol {quoted_symbol} is still not visible")
         return info
 
-    def minute_bars(
-        self, symbol: str, count: int = 3
-    ) -> tuple[tuple[int, float, float, float], ...]:
-        return self.candle_bars(symbol, count, Timeframe.M1)
-
     def candle_bars(
         self, symbol: str, count: int, timeframe: Timeframe
-    ) -> tuple[tuple[int, float, float, float], ...]:
-        """Read timestamps, highs, lows and closes for the selected candles."""
+    ) -> tuple[Candle, ...]:
+        """Read timestamped OHLC bars, including the currently forming candle."""
         self.symbol_info(symbol)
         expression = (
             f"mt5.copy_rates_from_pos({str.__repr__(symbol)}, "
             f"mt5.TIMEFRAME_{timeframe.name}, 0, {int(count)})"
         )
         bars = self._eval(
-            "(lambda rows: tuple((int(row['time']), float(row['high']), "
+            "(lambda rows: tuple((int(row['time']), float(row['open']), "
+            "float(row['high']), "
             "float(row['low']), float(row['close'])) for row in rows) "
             f"if rows is not None else None)({expression})",
         )
         if bars is None:
             raise self._read_error("copy_rates_from_pos")
-        return bars
+        return tuple(Candle(*bar) for bar in bars)
 
     def tick(self, symbol: str) -> dict[str, Any]:
         self.symbol_info(symbol)
