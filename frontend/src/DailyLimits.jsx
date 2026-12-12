@@ -1,6 +1,64 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { ReportSkeleton } from "./ReportSkeleton";
 
-export default function DailyLimits({ limits, locked, onSaved }) {
+const endpoint = "/api/strategy-rules";
+
+export default function DailyLimits() {
+  const [settings, setSettings] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(endpoint, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load daily limits.");
+        setSettings(await response.json());
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadError(true);
+      });
+    return () => controller.abort();
+  }, [revision]);
+
+  return (
+    <>
+      <div className="pageHeading">
+        <div>
+          <h1>Daily trading limits</h1>
+          <p>
+            Pause new demo entries when realized strategy profit or loss reaches
+            either limit. Open positions keep their stops and targets.
+          </p>
+        </div>
+      </div>
+      {loadError ? (
+        <div className="records notice" role="alert">
+          Could not load daily limits.
+          <button
+            className="action"
+            onClick={() => {
+              setLoadError(false);
+              setRevision((previous) => previous + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : settings ? (
+        <LimitForm
+          limits={settings.limits}
+          locked={settings.locked_limits}
+          onSaved={setSettings}
+        />
+      ) : (
+        <ReportSkeleton view="limits" />
+      )}
+    </>
+  );
+}
+
+function LimitForm({ limits, locked, onSaved }) {
   const [draft, setDraft] = useState({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -8,12 +66,12 @@ export default function DailyLimits({ limits, locked, onSaved }) {
     event.preventDefault();
     setBusy(true);
     try {
-      const response = await fetch("/api/strategy-rules", {
+      const response = await fetch(endpoint, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           limits: Object.fromEntries(
-            Object.entries(draft).map(([k, v]) => [k, v || null]),
+            Object.entries(draft).map(([key, value]) => [key, value || null]),
           ),
         }),
       });
@@ -21,7 +79,7 @@ export default function DailyLimits({ limits, locked, onSaved }) {
         throw new Error(
           "Could not save limits. Check the amounts and environment locks.",
         );
-      onSaved((await response.json()).limits);
+      onSaved(await response.json());
       setDraft({});
       setStatus("Saved. Restart the strategy monitor to apply.");
     } catch (error) {
@@ -31,13 +89,13 @@ export default function DailyLimits({ limits, locked, onSaved }) {
     }
   }
   return (
-    <form className="records ruleSettings" onSubmit={save}>
+    <form className="records" onSubmit={save}>
       <div className="recordsHead">
         <div>
-          <h2>Daily trading limits</h2>
+          <h2>Candle momentum</h2>
           <p>
-            Realized strategy P&amp;L in account currency, reset at midnight
-            UTC. Leave blank to disable.
+            Enter positive amounts in account currency. Leave blank to disable.
+            Limits reset at midnight UTC. Restart the monitor after saving.
           </p>
         </div>
       </div>
@@ -78,7 +136,7 @@ export default function DailyLimits({ limits, locked, onSaved }) {
           Save limits
         </button>
       </div>
-      <p role="status">{status}</p>
+      <p className="limitStatus" role="status">{status}</p>
     </form>
   );
 }
