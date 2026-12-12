@@ -9,7 +9,7 @@ from pathlib import Path
 
 from bot.core.settings import Settings
 from bot.schemas.analytics import AttemptData, ComparisonData, JournalData, ResearchData
-from bot.services.strategy import RULES
+from bot.services.strategy import STRATEGY_NAME
 
 
 class JournalUnavailableError(Exception):
@@ -25,7 +25,6 @@ class AnalyticsService:
             rules = [
                 ComparisonData.model_validate(row) for row in csv.DictReader(stream)
             ]
-        published = {rule.name for rule in rules}
         return ResearchData(
             symbol="XAUUSD.m",
             timeframe="M1",
@@ -33,9 +32,7 @@ class AnalyticsService:
             end=date(2026, 11, 30),
             bars=20000,
             rules=rules,
-            unreported_rules=sorted(
-                name for name, _, _ in RULES if name not in published
-            ),
+            unreported_rules=[STRATEGY_NAME],
         )
 
     @staticmethod
