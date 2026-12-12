@@ -11,7 +11,6 @@ from bot.api.routers.analytics import journal_path
 from bot.core.settings import get_settings
 from bot.services.analytics import AnalyticsService
 from bot.services.mt5 import MT5IPCError
-from bot.services.strategy import RULES
 
 
 @pytest.fixture
@@ -42,8 +41,8 @@ async def test_research_contract(client):
     data = response.json()["data"]
     assert data["bars"] == 20000
     assert len({r["name"] for r in data["rules"]}) == 33
-    published = {row["name"] for row in data["rules"]}
-    assert set(data["unreported_rules"]) == {name for name, _, _ in RULES} - published
+    assert data["unreported_rules"] == ["candle-momentum"]
+    assert "candle-momentum" not in {row["name"] for row in data["rules"]}
     assert data["rules"][0]["wins"] == 353
     assert all(
         round(r["wins"] * 100 / r["resolved"], 1) == r["second"] for r in data["rules"]
