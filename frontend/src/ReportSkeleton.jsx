@@ -5,7 +5,7 @@ const reportLabels = {
   research: "Loading strategy research",
   journal: "Loading execution journal",
   fills: "Loading filled orders",
-  rules: "Loading strategy rules",
+  limits: "Loading daily limits",
 };
 
 export function ReportProgress({ view }) {
@@ -71,7 +71,7 @@ export function ReportSkeleton({ view }) {
         {view === "research" && (
           <span className="skeletonBlock skeletonPeriod" />
         )}
-        {view !== "rules" && (
+        {view !== "limits" && (
           <div className={`metrics${view === "fills" ? " fillMetrics" : ""}`}>
             {[0, 1, 2, 3].map((index) => (
               <div key={index} className="metric skeletonMetric">
@@ -113,7 +113,7 @@ export function ReportSkeleton({ view }) {
             <span className="skeletonBlock skeletonLine" />
             <span className="skeletonBlock skeletonLine" />
           </div>
-          <SkeletonRows table widths={[64, 81, 49, 73, 56]} />
+          {view !== "limits" && <SkeletonRows table widths={[64, 81, 49, 73, 56]} />}
         </SkeletonPanel>
       </div>
     </>
