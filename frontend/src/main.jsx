@@ -1,4 +1,4 @@
-import StrategyRules from "./StrategyRules";
+import DailyLimits from "./DailyLimits";
 import { StrategyChart } from "./StrategyChart";
 import {
   ChartPlaceholder,
@@ -168,8 +168,8 @@ function Header({ view }) {
             <Layers3 size={17} />
             Filled orders
           </a>
-          <a aria-current={view === "rules" ? "page" : undefined} href="#rules">
-            <SlidersHorizontal size={17} /> Rules
+          <a aria-current={view === "limits" ? "page" : undefined} href="#limits">
+            <SlidersHorizontal size={17} /> Limits
           </a>
         </nav>
       </div>
@@ -350,8 +350,7 @@ function StrategyOutcomes({ rules, unreported }) {
         <div>
           <h2 id="outcomeTitle">Strategy win and loss rates</h2>
           <p>
-            {rules.length} of {rules.length + unreported.length} strategies have
-            published results. Rates exclude unresolved simulations.
+            Rates for {rules.length} archived rules exclude unresolved simulations.
           </p>
         </div>
         <Dropdown
@@ -462,7 +461,7 @@ function StrategyOutcomes({ rules, unreported }) {
       {unreported.length > 0 && (
         <details className="unreported">
           <summary>
-            Strategies without published rates ({unreported.length})
+            Current strategy not covered by this study
           </summary>
           <ul>
             {unreported.map((name) => (
@@ -629,7 +628,7 @@ function ResearchHeading({ rules }) {
     <div className="pageHeading">
       <div>
         <h1>Strategy analytics</h1>
-        <p>Compare FoxBot’s trading rules across two historical samples.</p>
+        <p>This archived study covers retired rules, not the candle momentum strategy.</p>
       </div>
       <Button
         className="action"
@@ -1418,8 +1417,8 @@ function App() {
     return () => window.removeEventListener("hashchange", update);
   }, []);
   const view =
-    hash === "#rules"
-      ? "rules"
+    hash === "#limits" || hash === "#rules"
+      ? "limits"
       : hash === "#journal"
         ? "journal"
         : hash === "#fills"
@@ -1440,8 +1439,8 @@ function App() {
       <Header view={view} />
       <main className="shell" id="content" tabIndex={-1}>
         <div key={view} className="workspaceView">
-          {view === "rules" ? (
-            <StrategyRules ruleName={ruleName} />
+          {view === "limits" ? (
+            <DailyLimits />
           ) : view === "fills" ? (
             <FilledOrders />
           ) : view === "journal" ? (
