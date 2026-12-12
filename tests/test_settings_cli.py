@@ -16,26 +16,27 @@ def test_settings_load_env_with_environment_precedence(tmp_path, monkeypatch):
     assert "secret" not in repr(settings)
 
 
-def test_strategy_ignore_abstains_is_opt_in(tmp_path, monkeypatch):
+def test_retired_voting_settings_are_ignored(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("STRATEGY_IGNORE_ABSTAINS", raising=False)
-    assert not Settings().STRATEGY_IGNORE_ABSTAINS
-    (tmp_path / ".env").write_text("STRATEGY_IGNORE_ABSTAINS=true\n")
-    assert Settings().STRATEGY_IGNORE_ABSTAINS
-
-
-def test_strategy_switches_use_environment_before_dotenv(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ENABLE_TRADING", raising=False)
+    monkeypatch.delenv("MAX_PROFIT", raising=False)
+    monkeypatch.setenv("STRATEGY_CONSENSUS_ENTRY", "true")
     (tmp_path / ".env").write_text(
-        "STRATEGY_BREAKOUT_1_ENABLED=false\nSTRATEGY_CHANNEL_20_ENABLED=false\n"
+        "STRATEGY_BREAKOUT_1_ENABLED=true\nSTRATEGY_IGNORE_ABSTAINS=true\nMAX_PROFIT=50\n"
     )
-    monkeypatch.delenv("STRATEGY_BREAKOUT_1_ENABLED", raising=False)
-    monkeypatch.setenv("STRATEGY_CHANNEL_20_ENABLED", "true")
+    (tmp_path / ".env.strategy-rules.json").write_text("unreadable legacy settings")
+    settings = Settings()
+    assert not settings.ENABLE_TRADING
+    assert settings.MAX_PROFIT == 50
+    assert not hasattr(settings, "strategy_rules")
 
-    names = {name for name, _, _ in Settings().strategy_rules}
-    assert "breakout-1" not in names
-    assert "channel-20" in names
-    assert "sma-cross-5-20" in names
+
+@pytest.mark.parametrize("risk", ["0", "0.51", "NaN", "Infinity"])
+def test_strategy_loss_ceiling_cannot_be_disabled(tmp_path, monkeypatch, risk):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RISK_PERCENT", risk)
+    with pytest.raises(ValidationError, match="RISK_PERCENT"):
+        Settings()
 
 
 def test_settings_load_mt5_credentials_from_dotenv(tmp_path, monkeypatch):
