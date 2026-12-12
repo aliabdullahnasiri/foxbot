@@ -4,17 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from time import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from bot.services.mt5 import MT5ServiceError, MT5UncertainOrderError
-from bot.services.strategy import (
-    ACTIVE_VOTE_THRESHOLD,
-    vote_counts,
-    vote_direction,
-)
+from bot.services.strategy import STRATEGY_NAME
 from bot.services.timeframe import Timeframe
 
 if TYPE_CHECKING:
@@ -23,7 +18,7 @@ if TYPE_CHECKING:
 
     from bot.core.settings import Settings
     from bot.services.mt5 import MT5Service
-    from bot.services.strategy import Breakout, Decision
+    from bot.services.strategy import CandleSignal
 
 
 @contextmanager
@@ -69,6 +64,53 @@ def demo_account(service: MT5Service, settings: Settings) -> dict[str, Any]:
     return account
 
 
+class StrategyQuote(NamedTuple):
+    bid: Decimal
+    ask: Decimal
+    price: Decimal
+    stop: Decimal
+    target: Decimal
+
+    def validate_levels(self, info: dict[str, Any]) -> None:
+        point = amount(info.get("point"), "point")
+        tick_size = amount(info.get("trade_tick_size"), "tick size")
+        distance = point * max(
+            amount(info.get(key), key, zero=True)
+            for key in ("trade_stops_level", "trade_freeze_level")
+        )
+        lower, upper = sorted((self.stop, self.target))
+        exit_quote = self.bid if self.stop < self.target else self.ask
+        if (
+            not 0 < lower < self.bid <= self.ask < upper
+            or min(exit_quote - lower, upper - exit_quote) < distance
+            or self.stop % tick_size
+            or self.target % tick_size
+        ):
+            raise MT5ServiceError("Invalid stop or target at current price")
+
+
+def strategy_quote(
+    service: MT5Service, settings: Settings, timeframe: Timeframe, signal: CandleSignal
+) -> StrategyQuote:
+    opened = signal.bar + timeframe.seconds
+    age = time() + settings.mt5_quote_utc_offset_seconds - opened
+    window = min(timeframe.seconds, settings.MAX_SIGNAL_AGE_SECONDS)
+    if not 0 <= age < window:
+        raise MT5ServiceError("Strategy candle expired")
+    tick = service.fresh_quote(settings)
+    if not opened * 1000 <= tick["time_msc"] < (opened + window) * 1000:
+        raise MT5ServiceError("Quote outside the new candle window")
+    bid, ask = Decimal(str(tick["bid"])), Decimal(str(tick["ask"]))
+    price = ask if signal.side == "buy" else bid
+    if (
+        ask - bid > settings.MAX_SPREAD
+        or abs(price - signal.reference) > settings.MAX_ENTRY_DEVIATION
+    ):
+        raise MT5ServiceError("Spread or entry deviation exceeds limit")
+    stop, target = signal.levels(price)
+    return StrategyQuote(bid, ask, price, stop, target)
+
+
 class StrategyExecution:
     def __init__(
         self,
@@ -76,7 +118,7 @@ class StrategyExecution:
         settings: Settings,
         journal: Path,
         *,
-        volume: Decimal | None = None,
+        volume: Decimal,
         timeframe: Timeframe = Timeframe.M1,
     ) -> None:
         self.service = service
@@ -95,8 +137,7 @@ class StrategyExecution:
         self.slip = settings.MT5_SLIPPAGE_ALLOWANCE
         self.fee = settings.MT5_ROUND_TRIP_COST_PER_LOT
         self.symbol = settings.MT5_SYMBOL
-        if volume is not None:
-            self.validate_volume(volume, service.symbol_info(self.symbol))
+        self.validate_volume(service.symbol_info(self.symbol))
         self.scope = (settings.MT5_SERVER, settings.MT5_LOGIN, self.symbol)
         self.journal = journal
         with open_journal(journal) as db:
@@ -276,25 +317,6 @@ class StrategyExecution:
                     ):
                         raise MT5ServiceError("Daily strategy P&L limit reached")
 
-    def market(self, bar: int, signal: Breakout) -> tuple[Decimal, Decimal, Decimal]:
-        settings = self.settings
-        age = (
-            time()
-            + settings.mt5_quote_utc_offset_seconds
-            - (bar + self.timeframe.seconds)
-        )
-        if not 0 <= age < min(self.timeframe.seconds, settings.MAX_SIGNAL_AGE_SECONDS):
-            raise MT5ServiceError("Strategy candle expired")
-        tick = self.service.fresh_quote(settings)
-        bid, ask = Decimal(str(tick["bid"])), Decimal(str(tick["ask"]))
-        price = ask if signal.side == "buy" else bid
-        if (
-            ask - bid > settings.MAX_SPREAD
-            or abs(price - signal.entry) > settings.MAX_ENTRY_DEVIATION
-        ):
-            raise MT5ServiceError("Spread or entry deviation exceeds limit")
-        return bid, ask, price
-
     def flat(self) -> None:
         if self.service.positions(self.symbol) or self.service.pending_orders(
             self.symbol
@@ -347,14 +369,15 @@ class StrategyExecution:
                 raise MT5ServiceError("Replacement attempt already reconciled")
 
     def close_previous(
-        self, bar: int, signal: Breakout, position: dict[str, Any], login: int
+        self, signal: CandleSignal, position: dict[str, Any], login: int
     ) -> None:
+        bar = signal.bar
         ticket, identifier = position["ticket"], position["identifier"]
         comment = f"fc-{self.timeframe.name.lower()}-{bar:x}-{identifier:x}"
 
         def guard() -> None:
             demo_account(self.service, self.settings)
-            self.market(bar, signal)
+            strategy_quote(self.service, self.settings, self.timeframe, signal)
             current = next(
                 (p for p in self.strategy_positions() if p["ticket"] == ticket), {}
             )
@@ -376,7 +399,8 @@ class StrategyExecution:
             raise MT5ServiceError("Previous position only partially closed")
         self.change_phase(bar, comment, "pending")
 
-    def validate_volume(self, volume: Decimal, info: dict[str, Any]) -> None:
+    def validate_volume(self, info: dict[str, Any]) -> None:
+        volume = self.volume
         minimum = amount(info.get("volume_min"), "minimum lot")
         maximum = amount(info.get("volume_max"), "maximum lot")
         step = amount(info.get("volume_step"), "lot step")
@@ -386,37 +410,9 @@ class StrategyExecution:
                 f"Broker minimum {minimum}, maximum {maximum}, step {step} lots."
             )
 
-    def order_volume(
-        self,
-        info: dict[str, Any],
-        side: int,
-        budget: Decimal,
-        prices: tuple[Decimal, Decimal],
-    ) -> Decimal:
-        if self.volume is not None:
-            self.validate_volume(self.volume, info)
-            return self.volume
-
-        minimum = amount(info.get("volume_min"), "minimum lot")
-        maximum = amount(info.get("volume_max"), "maximum lot")
-        step = amount(info.get("volume_step"), "lot step")
-        per_lot = (
-            self.service.calc_profit(side, self.symbol, minimum, *prices) / minimum
-            + self.fee
-        )
-        volume = (min(maximum, budget / per_lot) // step) * step
-        if volume < minimum:
-            raise MT5ServiceError("Minimum lot exceeds risk budget")
-        return volume
-
     def request(
-        self,
-        bar: int,
-        signal: Breakout,
-        account: dict[str, Any],
-        *,
-        require_cross: bool = False,
-    ) -> tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]]:
+        self, signal: CandleSignal, account: dict[str, Any]
+    ) -> tuple[dict[str, Any], Decimal, Decimal, StrategyQuote]:
         service, settings = self.service, self.settings
         info = service.symbol_info(self.symbol)
         side = (
@@ -433,39 +429,16 @@ class StrategyExecution:
             ),
         ):
             raise MT5ServiceError("Symbol trading permissions exclude this direction")
-        bid, ask, price = self.market(bar, signal)
-        if require_cross and (
-            price <= signal.entry if signal.side == "buy" else price >= signal.entry
-        ):
-            raise MT5ServiceError("Quote moved back across entry trigger")
-        signal = replace(signal, target=price + 2 * (price - signal.stop))
+        quote = strategy_quote(service, settings, self.timeframe, signal)
+        quote.validate_levels(info)
+        self.validate_volume(info)
         point = amount(info.get("point"), "point")
-        tick_size = amount(info.get("trade_tick_size"), "tick size")
-        distance = point * max(
-            amount(info.get(key), key, zero=True)
-            for key in ("trade_stops_level", "trade_freeze_level")
-        )
-        exit_quote = bid if signal.side == "buy" else ask
-        stop_gap, target_gap = exit_quote - signal.stop, signal.target - exit_quote
-        if signal.side == "sell":
-            stop_gap, target_gap = -stop_gap, -target_gap
-        if (
-            min(stop_gap, target_gap) <= 0
-            or min(stop_gap, target_gap) < distance
-            or min(signal.stop, signal.target) <= 0
-            or signal.stop % tick_size
-            or signal.target % tick_size
-            or not min(signal.stop, signal.target)
-            < price
-            < max(signal.stop, signal.target)
-        ):
-            raise MT5ServiceError("Invalid stop or target at current price")
         adverse = self.slip if signal.side == "buy" else -self.slip
-        worst_entry, worst_stop = price + adverse, signal.stop - adverse
+        worst_entry, worst_stop = quote.price + adverse, quote.stop - adverse
         if min(worst_entry, worst_stop) <= 0:
             raise MT5ServiceError("Invalid slippage-adjusted price")
         budget = amount(account.get("equity"), "equity") * settings.RISK_PERCENT / 100
-        volume = self.order_volume(info, side, budget, (worst_entry, worst_stop))
+        volume = self.volume
         loss = (
             service.calc_profit(side, self.symbol, volume, worst_entry, worst_stop)
             + volume * self.fee
@@ -481,86 +454,42 @@ class StrategyExecution:
                 "symbol": self.symbol,
                 "type": side,
                 "volume": float(volume),
-                "price": float(price),
-                "sl": float(signal.stop),
-                "tp": float(signal.target),
+                "price": float(quote.price),
+                "sl": float(quote.stop),
+                "tp": float(quote.target),
                 "magic": settings.MT5_MAGIC,
-                "comment": f"fb-{self.timeframe.name.lower()}-{bar}",
+                "comment": f"fb-{self.timeframe.name.lower()}-{signal.bar}",
                 "type_time": service.mt5.ORDER_TIME_GTC,
                 "type_filling": service.get_filling_mode(self.symbol),
                 "deviation": min(service.deviation, int(self.slip // point)),
             },
             loss,
             margin,
-            (bid, ask),
+            quote,
         )
 
-    def execute(
-        self, bar: int, decisions: list[Decision], *, selected: str | None = None
-    ) -> str:
-        expected_names = [name for name, _, _ in self.settings.strategy_rules]
-        if [d.name for d in decisions] != expected_names:
-            return "Skipped · incomplete or inconsistent strategy ballot"
-        buys, sells = vote_counts(decisions)
-        side = vote_direction(
-            buys,
-            sells,
-            len(decisions),
-            ignore_abstains=self.settings.STRATEGY_IGNORE_ABSTAINS,
-            consensus_entry=self.settings.STRATEGY_CONSENSUS_ENTRY,
-        )
-        if side is None:
-            if self.settings.STRATEGY_IGNORE_ABSTAINS:
-                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of active votes"
-            if self.settings.STRATEGY_CONSENSUS_ENTRY:
-                return f"Skipped · need >{ACTIVE_VOTE_THRESHOLD}% of enabled rules"
-            return "Skipped · no strict majority"
-        signals = [d for d in decisions if d.signal and d.signal.side == side]
+    def execute(self, signal: CandleSignal) -> str:
         try:
             account = demo_account(self.service, self.settings)
             self.reconcile()
             self.check_daily_limits()
             positions = self.strategy_positions()
-            reasons = []
-            for decision in signals:
-                if decision.signal is None or (
-                    selected is not None and decision.name != selected
-                ):
-                    continue
-                try:
-                    prepared = self.request(
-                        bar,
-                        decision.signal,
-                        account,
-                        require_cross=selected is not None,
-                    )
-                except MT5ServiceError as exc:
-                    reasons.append(str(exc))
-                    continue
-                return self.submit(
-                    bar,
-                    decision.name,
-                    decision.signal,
-                    prepared,
-                    positions,
-                    require_cross=selected is not None,
-                )
-            return "Skipped · " + ", ".join(dict.fromkeys(reasons))
+            prepared = self.request(signal, account)
+            self.reserve(signal.bar, STRATEGY_NAME)
+            return self._submit(signal, prepared, positions)
         except MT5ServiceError as exc:
             return f"Skipped · {exc}"
 
     def recheck_entry(
         self,
-        bar: int,
-        signal: Breakout,
+        signal: CandleSignal,
         loss: Decimal,
         margin: Decimal,
-        quote: tuple[Decimal, Decimal],
+        quote: StrategyQuote,
     ) -> None:
         self.flat()
         self.check_daily_limits()
-        bid, ask, _ = self.market(bar, signal)
-        if (bid, ask) != quote:
+        if strategy_quote(self.service, self.settings, self.timeframe, signal) != quote:
             raise MT5ServiceError("Quote changed during broker check")
         current = demo_account(self.service, self.settings)
         budget = (
@@ -571,26 +500,18 @@ class StrategyExecution:
         ):
             raise MT5ServiceError("Account risk or margin changed")
 
-    def submit(
+    def _submit(
         self,
-        bar: int,
-        name: str,
-        signal: Breakout,
-        prepared: tuple[dict[str, Any], Decimal, Decimal, tuple[Decimal, Decimal]],
+        signal: CandleSignal,
+        prepared: tuple[dict[str, Any], Decimal, Decimal, StrategyQuote],
         positions: list[dict[str, Any]],
-        *,
-        require_cross: bool = False,
     ) -> str:
+        bar = signal.bar
         request, loss, margin, quote = prepared
-        reserved = False
         closed = 0
 
         def guard() -> None:
-            nonlocal reserved
-            if not reserved:
-                self.reserve(bar, name)
-                reserved = True
-            self.recheck_entry(bar, signal, loss, margin, quote)
+            self.recheck_entry(signal, loss, margin, quote)
 
         login = self.settings.MT5_LOGIN
         if login is None:
@@ -598,17 +519,13 @@ class StrategyExecution:
         try:
             if positions:
                 self.service.checked_request(request, submit=False)
-                self.reserve(bar, name)
-                reserved = True
                 for position in positions:
-                    self.close_previous(bar, signal, position, login)
+                    self.close_previous(signal, position, login)
                     closed += 1
                 self.flat()
+                self.check_daily_limits()
                 request, loss, margin, quote = self.request(
-                    bar,
-                    signal,
-                    demo_account(self.service, self.settings),
-                    require_cross=require_cross,
+                    signal, demo_account(self.service, self.settings)
                 )
             result = self.service.checked_request(
                 request,
@@ -619,8 +536,7 @@ class StrategyExecution:
         except MT5UncertainOrderError as exc:
             return f"Pending reconciliation · {exc}"
         except MT5ServiceError as exc:
-            if reserved:
-                self.finish(bar, "rejected")
+            self.finish(bar, "rejected")
             return (
                 f"Closed {closed} · entry skipped · {exc}"
                 if closed
@@ -629,6 +545,6 @@ class StrategyExecution:
         self.finish(bar, result["status"], result["deal"])
         prefix = f"Closed {closed} · " if closed else ""
         return (
-            f"{prefix}{name} · {result['status']} {request['volume']} lots "
-            f"· deal {result['deal']}"
+            f"{prefix}{result['status']} {request['volume']} lots · deal {result['deal']}"
+            f"\nRequested {quote.price} · SL {quote.stop} · TP {quote.target}"
         )
