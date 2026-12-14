@@ -194,8 +194,15 @@ For example, `uv run bot strategy run -t M5 --submit --volume 0.01` requests
 `ENABLE_TRADING=true` and configure `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER`,
 and `MT5_SYMBOL` for your demo account. Set `MT5_SLIPPAGE_ALLOWANCE` to the
 per-fill price allowance and `MT5_ROUND_TRIP_COST_PER_LOT` to the estimated
-fees per lot in account currency. The engine sizes from equity and MT5’s loss
-estimate, including those costs, up to `RISK_PERCENT` (maximum 0.5%).
+fees per lot in account currency. The engine checks the exact requested lots
+against `RISK_PERCENT` (maximum 0.5% of equity). Even on a fresh account,
+MT5’s estimated loss at the stop, including slippage on entry and exit plus
+fees, must fit this budget. Skips show the failed comparisons in account
+currency. If the minimum lot exceeds the budget, use dry run.
+
+Add `--risk-percent 0.25` to `strategy run --submit` to limit each order to
+0.25% of equity for that run only. Values must be positive and at most 0.5.
+Omit the option to use `RISK_PERCENT`. The lot size does not change.
 
 Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
 lots per order. FoxBot checks the broker’s minimum, maximum, and lot step at startup
