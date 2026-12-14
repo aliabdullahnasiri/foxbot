@@ -878,8 +878,8 @@ def test_strategy_requires_explicit_settings(execution, service, tmp_path, case)
             "demo account",
         ),
         ("account_info", {"login": 999}, "demo account"),
-        ("account_info", {"equity": 1}, "Minimum lot"),
-        ("account_info", {"margin_free": 1}, "margin limit"),
+        ("account_info", {"equity": 1}, "Risk limit exceeded"),
+        ("account_info", {"margin_free": 1}, "Insufficient margin"),
         ("symbol_info", {"trade_stops_level": 1000}, "Invalid stop"),
         ("symbol_info_tick", {"ask": 2501}, "Spread or entry"),
         ("symbol_info_tick", {"time_msc": 1000}, "stale"),
@@ -1148,7 +1148,7 @@ def test_strategy_rejects_requested_volume_over_budget(execution, service, tmp_p
     engine = StrategyExecution(
         service, settings, tmp_path / "journal", volume=Decimal(1)
     )
-    assert "Risk or margin limit exceeded" in engine.execute(
+    assert "Risk limit exceeded" in engine.execute(
         int(time()) - 61, strategy_votes()
     )
     bridge.remote.order_check.assert_not_called()
