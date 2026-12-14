@@ -1,9 +1,13 @@
+from contextlib import nullcontext
 from decimal import Decimal
+from unittest.mock import Mock
 
 import pytest
 from click.testing import CliRunner
 
+import bot.core.cli.strategy as strategy_cli
 from bot.core.cli import main
+from bot.core.settings import Settings
 from bot.services.mt5 import Candle
 from bot.services.strategy import CandleSignal, candle_signal
 from bot.services.timeframe import Timeframe
@@ -71,3 +75,41 @@ def test_strategy_help_exposes_dry_run_and_demo_submission():
     assert "--submit" in result.output
     assert "--sl-distance" in result.output
     assert "--tp-distance" in result.output
+    assert "--risk-percent" in result.output
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "0.501", "NaN", "Infinity", "bad"])
+def test_invalid_risk_rejected_before_connection(monkeypatch, value):
+    connection = Mock()
+    monkeypatch.setattr(strategy_cli, "connection", connection)
+    result = CliRunner().invoke(main, ["strategy", "run", "--submit", "--risk-percent", value])
+    assert result.exit_code == 2
+    assert "--risk-percent" in result.output
+    connection.assert_not_called()
+
+
+def test_risk_requires_submission():
+    result = CliRunner().invoke(main, ["strategy", "run", "--risk-percent", "0.2"])
+    assert result.exit_code == 2
+    assert "--risk-percent requires --submit" in result.output
+
+
+@pytest.mark.parametrize("value", [None, "0.25", "0.5"])
+def test_risk_override_is_local_to_run(monkeypatch, value):
+    settings = Settings(RISK_PERCENT=Decimal("0.3"))
+    engine = Mock()
+    monitor = Mock()
+    monkeypatch.setattr(strategy_cli, "connection", lambda: nullcontext((Mock(), settings)))
+    monkeypatch.setattr(strategy_cli, "StrategyExecution", engine)
+    monkeypatch.setattr(strategy_cli, "monitor", monitor)
+    args = [
+        "strategy", "run", "--submit", "--volume", "0.01",
+        "--sl-distance", "2", "--tp-distance", "4",
+    ]
+    if value is not None:
+        args.extend(["--risk-percent", value])
+    result = CliRunner().invoke(main, args)
+    assert result.exit_code == 0, result.output
+    assert engine.call_args.args[1].RISK_PERCENT == Decimal(value or "0.3")
+    assert monitor.call_args.args[1] is engine.call_args.args[1]
+    assert settings.RISK_PERCENT == Decimal("0.3")
