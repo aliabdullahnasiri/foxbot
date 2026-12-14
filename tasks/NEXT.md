@@ -183,3 +183,7 @@ Daily profit and loss inputs now share the floating labels and keyboard focus tr
 Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker-side consensus fill verification remains open.
 
 Closed-candle consensus now honors the active-vote setting in the monitor and demo execution. Live demo fill verification remains open.
+
+Demo entry and recheck now show separate per-order risk and margin comparisons. Live fill verification remains open.
+
+Demo strategy runs accept `--risk-percent` up to the 0.5% ceiling without changing saved settings.
