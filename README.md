@@ -208,7 +208,10 @@ Omit the option to use `RISK_PERCENT`. The lot size does not change.
 Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
 lots per order. FoxBot checks the broker’s minimum, maximum, and lot step at startup
 and reports them if the requested size is invalid. It rechecks the size, risk,
-and margin for each candidate order.
+and margin for each candidate order. If the bid or ask moves during the
+pre-send check, FoxBot rebuilds the entry, stop, target, risk and margin
+from a fresh quote and repeats broker validation (three checks total).
+It never repeats a position close or resends an order as part of this retry.
 
 With the default voting method, at least 26 of the 50 rules enabled in
 `.env.example` must agree on the same closed candle. Enabled rules that are
