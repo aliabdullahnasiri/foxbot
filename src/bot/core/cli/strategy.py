@@ -16,7 +16,7 @@ from rich.text import Text
 
 from bot.core.console import console
 from bot.services.mt5 import MT5ServiceError
-from bot.services.strategy import BAR_COUNT, candle_signal
+from bot.services.strategy import CandleSignal, candle_votes, enabled_rules
 from bot.services.strategy_execution import (
     MAX_DEMO_RISK_PERCENT,
     StrategyExecution,
@@ -29,6 +29,7 @@ from .mt5.order import connection
 if TYPE_CHECKING:
     from bot.core.settings import Settings
     from bot.services.mt5 import Candle, MT5Service
+    from bot.services.strategy import Rules
 
 TIMEFRAMES = {
     spelling: period
@@ -54,12 +55,24 @@ def evaluate_candle(
     bars: tuple[Candle, ...],
     distances: tuple[Decimal, Decimal],
     engine: StrategyExecution | None,
+    rules: Rules,
 ) -> str:
     try:
-        signal = candle_signal(bars, period, *distances)
-    except ValueError as exc:
+        votes = candle_votes(bars, period, rules)
+    except (ArithmeticError, ValueError) as exc:
         return f"Skipped · {exc}"
-    heading = f"{signal.side.upper()} · Previous close {signal.reference}"
+    minimum = settings.STRATEGY_MIN_SIGNAL_PERCENT
+    summary = (
+        f"BUY {votes.buys}/{votes.total} ({votes.buys / votes.total:.2%}) · "
+        f"SELL {votes.sells}/{votes.total} ({votes.sells / votes.total:.2%}) · "
+        f"Abstain {votes.total - votes.buys - votes.sells} · Minimum {minimum}%"
+    )
+    side = votes.direction(minimum)
+    if side is None:
+        return f"{summary}\nSkipped · No consensus"
+    previous = bars[-2]
+    signal = CandleSignal(previous.time, side, Decimal(str(previous.close)), *distances)
+    heading = f"{summary}\n{signal.side.upper()} · Previous close {signal.reference}"
     if engine is not None:
         return f"{heading}\n{engine.execute(signal)}"
     try:
@@ -82,6 +95,10 @@ def monitor(
     once: bool,
     engine: StrategyExecution | None,
 ) -> None:
+    rules = enabled_rules(settings)
+    if not rules:
+        raise click.ClickException("No strategy rules enabled")
+    count = max(length for _, length, _ in rules) + 1
     offset = settings.mt5_quote_utc_offset_seconds
     next_open = int(time() + offset) + 1 if engine else 0
     mode = (
@@ -102,7 +119,7 @@ def monitor(
             message = ""
             if time() + offset >= next_open:
                 try:
-                    bars = service.candle_bars(settings.MT5_SYMBOL, BAR_COUNT, period)
+                    bars = service.candle_bars(settings.MT5_SYMBOL, count, period)
                 except MT5ServiceError as exc:
                     message = f"Candles unavailable · {exc}"
                 else:
@@ -115,7 +132,7 @@ def monitor(
                         next_open = opened + period.seconds
                         stamp = datetime.fromtimestamp(opened - offset, UTC)
                         outcome = evaluate_candle(
-                            service, settings, period, bars, distances, engine
+                            service, settings, period, bars, distances, engine, rules
                         )
                         message = f"Candle opened {stamp:%Y-%m-%d %H:%M} UTC\n{outcome}"
             if message and message != last_message:
@@ -132,7 +149,7 @@ def monitor(
 
 @click.group()
 def strategy() -> None:
-    """Follow the last closed XAUUSD candle."""
+    """Follow XAUUSD rule consensus on closed candles."""
 
 
 @strategy.command("run")
@@ -169,7 +186,7 @@ def run(
     tp_distance: str | None,
     timeframe: str,
 ) -> None:
-    """Monitor candle momentum in dry-run mode by default."""
+    """Monitor rule consensus in dry-run mode by default."""
     risk = None
     if risk_percent is not None:
         if not submit:

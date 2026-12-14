@@ -1,18 +1,29 @@
-"""One momentum signal from the candle immediately preceding a new MT5 bar."""
+"""Directional consensus on closed MT5 candles."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import pairwise
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from bot.services.strategy_indicators import TRIGGERS, Trigger
+
 if TYPE_CHECKING:
+    from bot.core.settings import Settings
     from bot.services.mt5 import Candle
     from bot.services.timeframe import Timeframe
 
-STRATEGY_NAME = "candle-momentum"
-BAR_COUNT = 2
+STRATEGY_NAME = "rule-consensus"
+type Rules = tuple[tuple[str, int, Trigger], ...]
+
+
+def enabled_rules(settings: Settings) -> Rules:
+    return tuple(
+        rule for rule in TRIGGERS
+        if getattr(settings, f"STRATEGY_{rule[0].upper().replace('-', '_')}_ENABLED")
+    )
 
 
 @dataclass(frozen=True)
@@ -36,29 +47,38 @@ class CandleSignal:
         return price + self.stop_distance, price - self.target_distance
 
 
-def candle_signal(
-    bars: tuple[Candle, ...],
-    timeframe: Timeframe,
-    stop_distance: Decimal,
-    target_distance: Decimal,
-) -> CandleSignal:
-    if len(bars) != BAR_COUNT:
-        raise ValueError("Need a closed candle and a new candle")
-    previous, current = bars
-    if previous.time <= 0 or current.time - previous.time != timeframe.seconds:
+@dataclass(frozen=True)
+class Votes:
+    buys: int
+    sells: int
+    total: int
+
+    def direction(self, minimum: Decimal) -> Literal["buy", "sell"] | None:
+        if self.buys == self.sells or max(self.buys, self.sells) * 100 < minimum * self.total:
+            return None
+        return "buy" if self.buys > self.sells else "sell"
+
+
+def candle_votes(bars: tuple[Candle, ...], timeframe: Timeframe, rules: Rules) -> Votes:
+    if not rules:
+        raise ValueError("No strategy rules enabled")
+    required = max(length for _, length, _ in rules)
+    if len(bars) < required + 1:
+        raise ValueError(f"Need {required} closed candles and a new candle")
+    window = bars[-(required + 1):]
+    if window[0].time <= 0 or any(
+        current.time - previous.time != timeframe.seconds
+        for previous, current in pairwise(window)
+    ):
         raise ValueError("Waiting for consecutive candles")
-    if (
-        not all(isfinite(value) for value in previous[1:])
-        or not 0 < previous.low <= previous.open <= previous.high
-        or not previous.low <= previous.close <= previous.high
+    closed = window[:-1]
+    if any(
+        not all(isfinite(value) for value in bar[1:])
+        or not 0 < bar.low <= bar.open <= bar.high
+        or not bar.low <= bar.close <= bar.high
+        for bar in closed
     ):
         raise ValueError("Invalid closed candle")
-    if previous.close == previous.open:
-        raise ValueError("Flat candle has no direction")
-    return CandleSignal(
-        previous.time,
-        "buy" if previous.close > previous.open else "sell",
-        Decimal(str(previous.close)),
-        stop_distance,
-        target_distance,
-    )
+    history = [(bar.time, bar.high, bar.low, bar.close) for bar in closed]
+    votes = [trigger(history[-length:]) for _, length, trigger in rules]
+    return Votes(votes.count(1), votes.count(-1), len(votes))
