@@ -56,141 +56,30 @@ If a monitor loses terminal IPC during a read, it logs up to three recovery atte
 
 ## XAUUSD strategy monitor
 
-With the MT5 bridge running, use `uv run boot strategy run` to monitor the
-enabled rules. The existing `bot` spelling works too. Add `--once` for a single
-snapshot. By default FoxBot scans all 18 supported intraday timeframes. Each
-timeframe runs the enabled rules on its latest closed candle. A timeframe votes
-BUY or SELL when a majority of its enabled rules agree. The monitor shows those counts and
-each timeframe’s candle close. Unavailable timeframes abstain.
+Run `uv run bot strategy run --once` for a dry-run snapshot. Omit `--once`
+to monitor one timeframe continuously (M1 by default; select e.g. `-t M5`).
+The 50 previously selected rules each vote BUY, SELL or abstain on closed
+candles only. They include 24 breakout, crossing and price-action rules and
+26 indicator states across different lookbacks. Votes may be correlated;
+agreement is not a probability of profit.
 
-Every rule has a switch in `.env.example`, such as
-`STRATEGY_BREAKOUT_1_ENABLED=true`. Set an individual switch to `false` in
-`.env` and restart FoxBot to exclude that rule from evaluation and voting.
-The default majority is calculated from the enabled rules.
-
-In all-timeframe demo execution, at least 10 of 18 timeframes must agree.
-Longer timeframe votes remain current until their next candle is due to close.
-At startup the monitor compares enabled rules independently on each timeframe.
-It ranks them by average net return per unit of initial risk on the older 512
-of 1,024 closed broker bars. Only the winner is checked on the newer 512 bars.
-Both halves require at least 20 simulated trades and positive net expectancy.
-Missing costs, insufficient history or a failed validation leave the timeframe
-without a selected rule. Restart the monitor to refresh the ranking.
-
-The comparison estimates entries when the next candle spans the trigger and
-uses a 2R target. It charges the configured spread limit, two slippage
-allowances and the estimated round-trip fee. It counts ambiguous stop/target
-touches as losses and marks unresolved trades at the last close before a gap
-or sample boundary. Candle history cannot reconstruct tick order, actual
-fills or the live consensus filter.
-
-A closed candle arms the selected rule when it agrees with the vote. The
-first fresh quote establishes a baseline. A later ask crossing above the
-signal close triggers a buy, or a later bid crossing below it triggers a sell.
-The setup expires at the next candle close or the signal-age limit, whichever
-comes first. A single snapshot cannot establish a crossing. If several
-timeframes cross in one scan, the newest setup wins, with shorter timeframes
-first on a tie.
-
-Set `STRATEGY_IGNORE_ABSTAINS=true` in `.env` to require strictly more than
-90% of active votes for BUY or SELL. The denominator is `BUY + SELL`. For
-example, 0 BUY, 37 SELL, and 46 abstentions gives SELL 100%. Exactly 90%
-and zero active votes produce no entry. In all-timeframe mode, this rule
-applies first to the strategies on each timeframe and then to the votes
-cast by those timeframes.
-
-Select a single intraday MT5 timeframe with
-`--timeframe` (or `-t`), for example `uv run bot strategy run -t M15 --once`.
-Use `uv run bot strategy run --help` for all supported intervals. The monitor
-evaluates newly closed candles on the selected timeframe. Each lookback counts
-consecutive candles of that duration. Gaps restart the affected rule’s warm-up.
-Candidates appear first with side, entry, stop, target and quote checks. Other
-rules are grouped by status. Redirected output and `--once` use static snapshots.
-
-| Rule | BUY signal (SELL is the reverse) | Initial BUY stop |
-| --- | --- | --- |
-| `breakout-1` | Close above the preceding candle’s high | Preceding candle’s low |
-| `channel-20` | Close above the highest high of the preceding 20 candles | Preceding candle’s low |
-| `sma-cross-5-20` | Five-close average crosses above the twenty-close average | Signal candle’s low |
-
-The following 30 rules use the signal candle’s low for a BUY stop and its high
-for a SELL stop. Each threshold has a symmetric SELL trigger (for example, a
-BUY reentry above RSI 30 pairs with a SELL reentry below RSI 70). The indicator
-families include several from the [MT5 oscillator reference](https://www.metatrader5.com/en/terminal/help/indicators/oscillators).
-
-| Additional rule | BUY signal |
-| --- | --- |
-| `price-sma-20` | Close crosses above its 20-bar simple average. |
-| `price-wma-20` | Close crosses above its 20-bar linearly weighted average. |
-| `price-ema-20` | Close crosses above its 20-bar EMA, seeded from a 60-close window. |
-| `wma-cross-9-21` | Nine-bar WMA crosses above the 21-bar WMA. |
-| `awesome-zero-5-34` | Five-bar SMA of median prices crosses above the 34-bar SMA. |
-| `momentum-zero-10` | Ten-bar close-to-close change crosses above zero. |
-| `regression-slope-14` | Fourteen-close linear regression slope turns positive. |
-| `price-triangular-15` | Close crosses above its 15-bar triangular moving average. |
-| `tenkan-kijun-9-26` | Nine-bar high/low midpoint crosses above the 26-bar midpoint. |
-| `channel-midpoint-20` | Close crosses above the 20-bar high/low midpoint. |
-| `bollinger-break-20` | Close crosses above the 20-bar SMA plus two population standard deviations. |
-| `bollinger-reentry-20` | Close crosses back above the lower two-standard-deviation band. |
-| `atr-envelope-break-20` | Close crosses above the 20-bar SMA plus twice the simple average true range. |
-| `cci-break-20` | 20-bar Commodity Channel Index crosses above +100. |
-| `cci-reentry-20` | CCI crosses back above −100. |
-| `stochastic-break-14` | 14-bar stochastic %K crosses above 80. |
-| `stochastic-reentry-14` | %K crosses back above 20. |
-| `stochastic-kd-14-3` | 14-bar %K crosses above its three-bar simple average. |
-| `cutler-rsi-center-14` | 14-change Cutler RSI crosses above 50. |
-| `cutler-rsi-reentry-14` | Cutler RSI crosses back above 30. |
-| `cmo-break-20` | 20-change Chande momentum oscillator crosses above +50. |
-| `aroon-cross-25` | The most recent 26-bar high becomes more recent than the most recent low. |
-| `vortex-cross-14` | 14-bar positive Vortex line crosses above the negative line. |
-| `demarker-reentry-14` | 14-bar DeMarker crosses back above 0.3. |
-| `nr7-breakout` | Close breaks the high of the preceding candle after its range was the narrowest of seven. |
-| `inside-bar-breakout` | After an inside candle, close breaks the mother candle’s high. |
-| `outside-bar-reversal` | An outside candle closes above the previous high. |
-| `failed-channel-break-20` | Price sweeps the preceding 20-bar low only and closes back inside the channel. |
-| `three-bar-reversal` | The middle candle makes a lower low and lower close, then the last close breaks its high. |
-| `sma-pullback-20` | With a rising 20-bar SMA and previous close above it, the low dips below the SMA and the close recovers above it. |
-
-The remaining 50 strategies vote on the current indicator value at five
-lookbacks (5, 10, 15, 30, and 60 closed candles). Each indicator and
-lookback pair gets one vote per candle and may vote again while its condition
-holds. These variants share price history and their votes can be correlated.
-
-| Indicator | BUY condition | SELL condition |
-| --- | --- | --- |
-| Momentum | Last close above first close | Last close below first close |
-| Linear regression slope of closes | Positive slope | Negative slope |
-| Weighted moving average | Close above average | Close below average |
-| High-low channel midpoint | Close above midpoint | Close below midpoint |
-| Bollinger z-score | Above 0.5 | Below −0.5 |
-| Commodity Channel Index | Above 50 | Below −50 |
-| Cutler RSI | Above 55 | Below 45 |
-| Aroon | Window high more recent than window low | Window low more recent than window high |
-| Vortex | Positive line above negative line | Negative line above positive line |
-| DeMarker | Above 0.6 | Below 0.4 |
-
-The 50 rules use the signal candle’s low for a BUY stop and its high for a
-SELL stop. Values on a threshold or between thresholds abstain.
-
-The monitor previews each candidate with a target two stop distances from
-the quoted entry. Strategy submission recalculates this target at the checked
-order price. Actual fills and fees can change realized reward and risk.
+Set `STRATEGY_MIN_SIGNAL_PERCENT=52` in `.env` and restart the monitor.
+The minimum is inclusive, above 0 through 100, with up to two decimal places.
+At 52%, 26 of 50 must agree; at 60%, 30 must agree. The larger side wins
+only if it reaches the minimum. Ties and zero votes skip the candle.
+Abstentions count in the denominator. Set any `STRATEGY_*_ENABLED` switch
+listed in `.env.example` to `false` to exclude it from both evaluation and
+the denominator. At least one rule must be enabled. Missing, gapped or
+invalid history blocks evaluation until the longest enabled lookback is
+ready (61 consecutive closed candles by default, plus the forming bar).
 
 ### Execute strategy signals on demo
 
-Set `STRATEGY_CONSENSUS_ENTRY=true` for immediate demo entry on a fresh
-closed candle when strictly more than 90% of enabled rules signal the same
-side on one timeframe. By default abstentions count in the denominator. With all 84
-rules enabled, 76 matching votes qualify. Set `STRATEGY_IGNORE_ABSTAINS=true`
-to count only BUY and SELL signals. A single active rule can then qualify,
-and a candle with no signals is skipped. Consensus entry replaces historical rule selection, the live
-crossing and the cross-timeframe vote. Simultaneous qualifying candles
-produce one candidate, newest close first and shortest timeframe on ties.
-Demo submission still requires `--submit` and all broker and risk checks.
-
-Run `uv run bot strategy run --submit` to submit eligible market orders.
-For example, `uv run bot strategy run -t M5 --submit --volume 0.01` requests
-0.01 lots on eligible five-minute signals. Set
+Submission waits for a new candle after startup. It requires explicit
+`--submit`, `--volume`, `--sl-distance` and `--tp-distance` arguments.
+Distances are price units measured from the executable quote, not the
+previous close. For example, `uv run bot strategy run -t M5 --submit --volume 0.01 --sl-distance 2 --tp-distance 4`
+requests 0.01 lots on eligible five-minute signals. Set
 `ENABLE_TRADING=true` and configure `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER`,
 and `MT5_SYMBOL` for your demo account. Set `MT5_SLIPPAGE_ALLOWANCE` to the
 per-fill price allowance and `MT5_ROUND_TRIP_COST_PER_LOT` to the estimated
@@ -205,55 +94,25 @@ Add `--risk-percent 0.25` to `strategy run --submit` to limit each order to
 above 0 and up to 100, even when they exceed the saved limit.
 Omit the option to use `RISK_PERCENT`. The lot size does not change.
 
-Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
-lots per order. FoxBot checks the broker’s minimum, maximum, and lot step at startup
+The engine checks the broker’s minimum, maximum, and lot step at startup
 and reports them if the requested size is invalid. It rechecks the size, risk,
 and margin for each candidate order. If the bid or ask moves during the
 pre-send check, FoxBot rebuilds the entry, stop, target, risk and margin
 from a fresh quote and repeats broker validation (three checks total).
 It never repeats a position close or resends an order as part of this retry.
 
-With the default voting method, at least 26 of the 50 rules enabled in
-`.env.example` must agree on the same closed candle. Enabled rules that are
-inactive, warming up, or have invalid candles count as abstentions.
-When the selected rule crosses its trigger on the majority side, demo submission
-checks the proposed entry, closes previous strategy positions on the symbol,
+When consensus qualifies, demo submission checks the proposed entry, closes previous strategy positions on the symbol,
 then rechecks the market and account before opening one new position.
 Each close uses its position ticket. FoxBot verifies ownership against opening deals and its
 strategy journal. An unmanaged position or pending order blocks replacement.
 Closing and reopening are separate broker operations. If entry checks fail
-after closing, the symbol can remain flat. Each order includes the selected signal’s stop
-and a 2R target. The panel reports the execution result or the reason for skipping.
+after closing, the symbol can remain flat. The journal records `rule-consensus`.
 
 Submission attempts are recorded in `~/.foxbot/strategy.sqlite3` before sending.
 An uncertain result blocks further entries for that account and symbol. FoxBot
 checks deal history for the matching order comment on subsequent signals. If
 it cannot confirm the outcome, inspect the broker history before restarting.
 Keep the journal across runs.
-
-### Fibonacci retracement
-
-The `fibonacci-retracement-32` rule is off by default. Enable it in
-**Rules** at `/analytics/#rules` and restart the monitor, or set
-`STRATEGY_FIBONACCI_RETRACEMENT_32_ENABLED=true`.
-
-The rule finds the latest swing between opposite confirmed pivots in 32
-closed candles. A pivot must exceed its two neighbors on each side. It
-looks for the previous close in the 50–61.8% retracement zone, then enters
-at the next close if price crosses back through 50% in the swing direction.
-It places the stop at the 78.6% retracement and the target at the 127.2%
-extension. It skips broken swings and candidates with less than 1.5:1
-reward to risk at the signal close. SELL uses the same rules on a falling
-swing.
-
-To preview the rule without saving changes or submitting an order, run:
-
-```sh
-STRATEGY_FIBONACCI_RETRACEMENT_32_ENABLED=true uv run bot strategy run -t M15 --once
-```
-
-When enabled, it contributes one vote under the existing strategy execution
-checks. The historical study below predates the Fibonacci rule.
 
 ### Observed target-before-stop rate
 
