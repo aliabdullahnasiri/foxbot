@@ -187,3 +187,5 @@ Closed-candle consensus now honors the active-vote setting in the monitor and de
 Demo entry and recheck now show separate per-order risk and margin comparisons. Live fill verification remains open.
 
 Demo strategy runs accept `--risk-percent` above 0 through 100 without changing saved settings.
+
+Demo entries retry pre-send quote changes twice within the same candle reservation. Live demo verification remains open.
