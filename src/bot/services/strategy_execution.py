@@ -22,6 +22,11 @@ if TYPE_CHECKING:
 
 
 MAX_DEMO_RISK_PERCENT = Decimal(100)
+MAX_ENTRY_CHECKS = 3
+
+
+class EntryQuoteChangedError(MT5ServiceError):
+    """The validated entry quote moved before order_send."""
 
 
 @contextmanager
@@ -511,7 +516,7 @@ class StrategyExecution:
         self.flat()
         self.check_daily_limits()
         if strategy_quote(self.service, self.settings, self.timeframe, signal) != quote:
-            raise MT5ServiceError("Quote changed during broker check")
+            raise EntryQuoteChangedError("Quote changed during broker check")
         current = demo_account(self.service, self.settings)
         check_order_limits(current, self.risk_percent, loss, margin)
 
@@ -542,12 +547,23 @@ class StrategyExecution:
                 request, loss, margin, quote = self.request(
                     signal, demo_account(self.service, self.settings)
                 )
-            result = self.service.checked_request(
-                request,
-                submit=True,
-                before_send=guard,
-                demo_identity=(login, self.settings.MT5_SERVER),
-            )
+            attempt = 1
+            while True:
+                try:
+                    result = self.service.checked_request(
+                        request,
+                        submit=True,
+                        before_send=guard,
+                        demo_identity=(login, self.settings.MT5_SERVER),
+                    )
+                    break
+                except EntryQuoteChangedError as exc:
+                    if attempt == MAX_ENTRY_CHECKS:
+                        raise MT5ServiceError(f"{exc} ({attempt} attempts)") from exc
+                    attempt += 1
+                    request, loss, margin, quote = self.request(
+                        signal, demo_account(self.service, self.settings)
+                    )
         except MT5UncertainOrderError as exc:
             return f"Pending reconciliation · {exc}"
         except MT5ServiceError as exc:
