@@ -189,3 +189,5 @@ Demo entry and recheck now show separate per-order risk and margin comparisons. 
 Demo strategy runs accept `--risk-percent` above 0 through 100 without changing saved settings.
 
 Demo entries retry pre-send quote changes twice within the same candle reservation. Live demo verification remains open.
+
+The single-timeframe monitor now uses 50 switchable closed-candle rules and an inclusive STRATEGY_MIN_SIGNAL_PERCENT (52 by default). Verify demo behavior and migrate legacy MT5 tests referencing removed selection APIs.
