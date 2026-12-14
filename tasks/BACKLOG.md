@@ -49,3 +49,4 @@ Closed-candle consensus now honors the active-vote setting in the monitor and de
 
 - [x] Explain per-order risk and free margin rejections separately without relaxing limits.
 - [x] Allow demo-only `--risk-percent` overrides above the saved 0.5% ceiling, up to 100% of equity.
+- [x] Rebuild demo entries on pre-send quote changes with at most three broker checks.
