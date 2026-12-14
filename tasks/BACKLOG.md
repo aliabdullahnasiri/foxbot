@@ -48,4 +48,4 @@ Implemented opt-in per-timeframe demo entry on >90% of all enabled rules. Broker
 Closed-candle consensus now honors the active-vote setting in the monitor and demo execution. Live demo fill verification remains open.
 
 - [x] Explain per-order risk and free margin rejections separately without relaxing limits.
-- [x] Support a per-run `--risk-percent` for demo strategy orders within the hard cap.
+- [x] Allow demo-only `--risk-percent` overrides above the saved 0.5% ceiling, up to 100% of equity.
