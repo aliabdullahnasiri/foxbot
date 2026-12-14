@@ -10,6 +10,8 @@ from pydantic_settings import (
 
 from bot.core.strategy_preferences import LimitValue, read_limits
 
+MAX_RISK_PERCENT = Decimal("0.5")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
     # Trading limits and execution
     MAX_PROFIT: LimitValue = None
     MAX_LOSS: LimitValue = None
-    RISK_PERCENT: Decimal = Field(default=Decimal("0.5"), gt=0, le=Decimal("0.5"))
+    RISK_PERCENT: Decimal = Field(default=MAX_RISK_PERCENT, gt=0, le=MAX_RISK_PERCENT)
     MAX_ENTRY_DEVIATION: Decimal = Field(default=Decimal(2), ge=0)
     MAX_SPREAD: Decimal = Field(default=Decimal("0.5"), ge=0)
     MAX_SIGNAL_AGE_SECONDS: int = Field(default=120, gt=0)
