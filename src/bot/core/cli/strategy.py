@@ -15,6 +15,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from bot.core.console import console
+from bot.core.settings import MAX_RISK_PERCENT
 from bot.services.mt5 import MT5ServiceError
 from bot.services.strategy import BAR_COUNT, candle_signal
 from bot.services.strategy_execution import StrategyExecution, strategy_quote
@@ -80,7 +81,10 @@ def monitor(
 ) -> None:
     offset = settings.mt5_quote_utc_offset_seconds
     next_open = int(time() + offset) + 1 if engine else 0
-    mode = f"Demo execution · {engine.volume} lots" if engine else "Dry run"
+    mode = (
+        f"Demo execution · {engine.volume} lots · Risk limit {settings.RISK_PERCENT}%"
+        if engine else "Dry run"
+    )
     title = f"{settings.MT5_SYMBOL} · {period.name} · {mode}"
     display = (
         Live(console=console, auto_refresh=False)
@@ -135,6 +139,11 @@ def strategy() -> None:
 @click.option("--submit", is_flag=True, help="Allow checked orders on the demo account.")
 @click.option("--volume", metavar="LOTS", help="Exact lot size. Required for --submit.")
 @click.option(
+    "--risk-percent",
+    metavar="PERCENT",
+    help=f"Override RISK_PERCENT for this demo run only (above 0, max {MAX_RISK_PERCENT}%).",
+)
+@click.option(
     "--sl-distance", help="Stop distance in price units (preview default: 1.00)."
 )
 @click.option(
@@ -152,11 +161,21 @@ def run(
     once: bool,
     submit: bool,
     volume: str | None,
+    risk_percent: str | None,
     sl_distance: str | None,
     tp_distance: str | None,
     timeframe: str,
 ) -> None:
     """Monitor candle momentum in dry-run mode by default."""
+    risk = None
+    if risk_percent is not None:
+        if not submit:
+            raise click.UsageError("--risk-percent requires --submit")
+        risk = positive_decimal(risk_percent, "--risk-percent")
+        if risk > MAX_RISK_PERCENT:
+            raise click.BadParameter(
+                f"Maximum is {MAX_RISK_PERCENT}% of equity", param_hint="--risk-percent"
+            )
     if volume is not None and not submit:
         raise click.UsageError("--volume requires --submit")
     lots = positive_decimal(volume, "--volume") if volume is not None else None
@@ -168,6 +187,8 @@ def run(
     )
     period = TIMEFRAMES[timeframe]
     with connection() as (service, settings):
+        if risk is not None:
+            settings = settings.model_copy(update={"RISK_PERCENT": risk})
         service.validate_settings(settings)
         engine = None
         if submit and lots is not None:
