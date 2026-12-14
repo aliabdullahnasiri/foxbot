@@ -40,6 +40,24 @@ def amount(value: object, name: str, *, zero: bool = False) -> Decimal:
     return number
 
 
+def check_order_limits(
+    account: dict[str, Any], risk_percent: Decimal, loss: Decimal, margin: Decimal
+) -> None:
+    equity = amount(account.get("equity"), "equity")
+    budget = equity * risk_percent / 100
+    free = amount(account.get("margin_free"), "free margin", zero=True)
+    reasons = []
+    if loss > budget:
+        reasons.append(
+            f"Risk limit exceeded: stop loss including slippage and fees {loss:f} "
+            f"> {budget:f} ({risk_percent:f}% of equity {equity:f})"
+        )
+    if margin > free:
+        reasons.append(f"Insufficient margin: required {margin:f} > free {free:f}")
+    if reasons:
+        raise MT5ServiceError("; ".join(reasons))
+
+
 def demo_account(service: MT5Service, settings: Settings) -> dict[str, Any]:
     if not settings.ENABLE_TRADING:
         raise MT5ServiceError("Strategy submission requires ENABLE_TRADING=true")
@@ -437,17 +455,13 @@ class StrategyExecution:
         worst_entry, worst_stop = quote.price + adverse, quote.stop - adverse
         if min(worst_entry, worst_stop) <= 0:
             raise MT5ServiceError("Invalid slippage-adjusted price")
-        budget = amount(account.get("equity"), "equity") * settings.RISK_PERCENT / 100
         volume = self.volume
         loss = (
             service.calc_profit(side, self.symbol, volume, worst_entry, worst_stop)
             + volume * self.fee
         )
         margin = service.calc_margin(side, self.symbol, volume, worst_entry)
-        if loss > budget or margin > amount(
-            account.get("margin_free"), "free margin", zero=True
-        ):
-            raise MT5ServiceError("Risk or margin limit exceeded")
+        check_order_limits(account, settings.RISK_PERCENT, loss, margin)
         return (
             {
                 "action": service.mt5.TRADE_ACTION_DEAL,
@@ -492,13 +506,7 @@ class StrategyExecution:
         if strategy_quote(self.service, self.settings, self.timeframe, signal) != quote:
             raise MT5ServiceError("Quote changed during broker check")
         current = demo_account(self.service, self.settings)
-        budget = (
-            amount(current.get("equity"), "equity") * self.settings.RISK_PERCENT / 100
-        )
-        if loss > budget or margin > amount(
-            current.get("margin_free"), "free margin", zero=True
-        ):
-            raise MT5ServiceError("Account risk or margin changed")
+        check_order_limits(current, self.settings.RISK_PERCENT, loss, margin)
 
     def _submit(
         self,
