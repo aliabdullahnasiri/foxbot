@@ -195,13 +195,14 @@ For example, `uv run bot strategy run -t M5 --submit --volume 0.01` requests
 and `MT5_SYMBOL` for your demo account. Set `MT5_SLIPPAGE_ALLOWANCE` to the
 per-fill price allowance and `MT5_ROUND_TRIP_COST_PER_LOT` to the estimated
 fees per lot in account currency. The engine checks the exact requested lots
-against `RISK_PERCENT` (maximum 0.5% of equity). Even on a fresh account,
+against `RISK_PERCENT` (default and saved maximum: 0.5% of equity). Even on a fresh account,
 MT5’s estimated loss at the stop, including slippage on entry and exit plus
 fees, must fit this budget. Skips show the failed comparisons in account
 currency. If the minimum lot exceeds the budget, use dry run.
 
 Add `--risk-percent 0.25` to `strategy run --submit` to limit each order to
-0.25% of equity for that run only. Values must be positive and at most 0.5.
+0.25% of equity for that run only. The demo override accepts percentages
+above 0 and up to 100, even when they exceed the saved limit.
 Omit the option to use `RISK_PERCENT`. The lot size does not change.
 
 Use `uv run bot strategy run --submit --volume 0.10` to request exactly 0.10
