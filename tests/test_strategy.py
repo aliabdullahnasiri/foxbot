@@ -78,7 +78,7 @@ def test_strategy_help_exposes_dry_run_and_demo_submission():
     assert "--risk-percent" in result.output
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "0.501", "NaN", "Infinity", "bad"])
+@pytest.mark.parametrize("value", ["0", "-1", "100.001", "NaN", "Infinity", "bad"])
 def test_invalid_risk_rejected_before_connection(monkeypatch, value):
     connection = Mock()
     monkeypatch.setattr(strategy_cli, "connection", connection)
@@ -94,7 +94,7 @@ def test_risk_requires_submission():
     assert "--risk-percent requires --submit" in result.output
 
 
-@pytest.mark.parametrize("value", [None, "0.25", "0.5"])
+@pytest.mark.parametrize("value", [None, "0.25", "0.5", "0.501", "2", "100"])
 def test_risk_override_is_local_to_run(monkeypatch, value):
     settings = Settings(RISK_PERCENT=Decimal("0.3"))
     engine = Mock()
@@ -110,6 +110,6 @@ def test_risk_override_is_local_to_run(monkeypatch, value):
         args.extend(["--risk-percent", value])
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
-    assert engine.call_args.args[1].RISK_PERCENT == Decimal(value or "0.3")
+    assert engine.call_args.kwargs["risk_percent"] == (Decimal(value) if value else None)
     assert monitor.call_args.args[1] is engine.call_args.args[1]
     assert settings.RISK_PERCENT == Decimal("0.3")
