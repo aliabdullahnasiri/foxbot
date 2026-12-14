@@ -41,8 +41,8 @@ async def test_research_contract(client):
     data = response.json()["data"]
     assert data["bars"] == 20000
     assert len({r["name"] for r in data["rules"]}) == 33
-    assert data["unreported_rules"] == ["candle-momentum"]
-    assert "candle-momentum" not in {row["name"] for row in data["rules"]}
+    assert data["unreported_rules"] == ["rule-consensus"]
+    assert "rule-consensus" not in {row["name"] for row in data["rules"]}
     assert data["rules"][0]["wins"] == 353
     assert all(
         round(r["wins"] * 100 / r["resolved"], 1) == r["second"] for r in data["rules"]
