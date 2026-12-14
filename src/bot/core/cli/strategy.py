@@ -15,10 +15,13 @@ from rich.panel import Panel
 from rich.text import Text
 
 from bot.core.console import console
-from bot.core.settings import MAX_RISK_PERCENT
 from bot.services.mt5 import MT5ServiceError
 from bot.services.strategy import BAR_COUNT, candle_signal
-from bot.services.strategy_execution import StrategyExecution, strategy_quote
+from bot.services.strategy_execution import (
+    MAX_DEMO_RISK_PERCENT,
+    StrategyExecution,
+    strategy_quote,
+)
 from bot.services.timeframe import Timeframe
 
 from .mt5.order import connection
@@ -82,7 +85,7 @@ def monitor(
     offset = settings.mt5_quote_utc_offset_seconds
     next_open = int(time() + offset) + 1 if engine else 0
     mode = (
-        f"Demo execution · {engine.volume} lots · Risk limit {settings.RISK_PERCENT}%"
+        f"Demo execution · {engine.volume} lots · Risk limit {engine.risk_percent}%"
         if engine else "Dry run"
     )
     title = f"{settings.MT5_SYMBOL} · {period.name} · {mode}"
@@ -141,7 +144,7 @@ def strategy() -> None:
 @click.option(
     "--risk-percent",
     metavar="PERCENT",
-    help=f"Override RISK_PERCENT for this demo run only (above 0, max {MAX_RISK_PERCENT}%).",
+    help=f"Override RISK_PERCENT for this demo run only (above 0, max {MAX_DEMO_RISK_PERCENT}%).",
 )
 @click.option(
     "--sl-distance", help="Stop distance in price units (preview default: 1.00)."
@@ -172,9 +175,9 @@ def run(
         if not submit:
             raise click.UsageError("--risk-percent requires --submit")
         risk = positive_decimal(risk_percent, "--risk-percent")
-        if risk > MAX_RISK_PERCENT:
+        if risk > MAX_DEMO_RISK_PERCENT:
             raise click.BadParameter(
-                f"Maximum is {MAX_RISK_PERCENT}% of equity", param_hint="--risk-percent"
+                f"Maximum is {MAX_DEMO_RISK_PERCENT}% of equity", param_hint="--risk-percent"
             )
     if volume is not None and not submit:
         raise click.UsageError("--volume requires --submit")
@@ -187,8 +190,6 @@ def run(
     )
     period = TIMEFRAMES[timeframe]
     with connection() as (service, settings):
-        if risk is not None:
-            settings = settings.model_copy(update={"RISK_PERCENT": risk})
         service.validate_settings(settings)
         engine = None
         if submit and lots is not None:
@@ -197,6 +198,7 @@ def run(
                 settings,
                 Path.home() / ".foxbot" / "strategy.sqlite3",
                 volume=lots,
+                risk_percent=risk,
                 timeframe=period,
             )
         monitor(service, settings, period, distances, once=once, engine=engine)
