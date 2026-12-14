@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from bot.services.strategy import CandleSignal
 
 
+MAX_DEMO_RISK_PERCENT = Decimal(100)
+
+
 @contextmanager
 def open_journal(path: Path) -> Iterator[sqlite3.Connection]:
     try:
@@ -138,11 +141,15 @@ class StrategyExecution:
         *,
         volume: Decimal,
         timeframe: Timeframe = Timeframe.M1,
+        risk_percent: Decimal | None = None,
     ) -> None:
         self.service = service
         self.settings = settings
         self.timeframe = timeframe
         self.volume = volume
+        self.risk_percent = settings.RISK_PERCENT if risk_percent is None else risk_percent
+        if not self.risk_percent.is_finite() or not 0 < self.risk_percent <= MAX_DEMO_RISK_PERCENT:
+            raise MT5ServiceError("Demo risk must be above 0 and at most 100% of equity")
         service.validate_settings(settings)
         demo_account(service, settings)
         if (
@@ -461,7 +468,7 @@ class StrategyExecution:
             + volume * self.fee
         )
         margin = service.calc_margin(side, self.symbol, volume, worst_entry)
-        check_order_limits(account, settings.RISK_PERCENT, loss, margin)
+        check_order_limits(account, self.risk_percent, loss, margin)
         return (
             {
                 "action": service.mt5.TRADE_ACTION_DEAL,
@@ -506,7 +513,7 @@ class StrategyExecution:
         if strategy_quote(self.service, self.settings, self.timeframe, signal) != quote:
             raise MT5ServiceError("Quote changed during broker check")
         current = demo_account(self.service, self.settings)
-        check_order_limits(current, self.settings.RISK_PERCENT, loss, margin)
+        check_order_limits(current, self.risk_percent, loss, margin)
 
     def _submit(
         self,
