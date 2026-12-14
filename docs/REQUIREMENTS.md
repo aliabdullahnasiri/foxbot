@@ -39,7 +39,7 @@ The acceptance criteria below describe the target for v1. [Implementation backlo
 - Use a stable magic number and traceable comment/id for reconciliation and one-position policy.
 
 ## Risk / state
-- Maximum planned risk is 0.5% of current equity per order.
+- Maximum planned risk is 0.5% of current equity per order except for explicit demo strategy overrides (up to 100% for one run).
 - Compute prospective stop loss with `mt5.order_calc_profit()` and budget for likely fees/slippage; never exceed cap by lot rounding.
 - At most one FoxBot XAUUSD position at once, verify against live MT5 positions.
 - Log skipped, parsed, rejected, submitted, and confirmed results.
